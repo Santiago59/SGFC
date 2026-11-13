@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SENA CTPI - Sistema de Formaciones</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+
+    <div class="bg-white rounded-2xl shadow-xl flex w-full max-w-4xl overflow-hidden">
+        
+        <!-- Panel Izquierdo: Branding SENA -->
+        <div class="w-1/2 bg-[#39A900] text-white p-10 flex flex-col justify-center items-center hidden md:flex">
+            <h1 class="text-4xl font-bold mb-4 text-center">CTPI SENA</h1>
+            <p class="text-center text-lg mb-6">Sistema de Gestión de Formaciones Complementarias</p>
+            <div class="w-32 h-32 bg-white rounded-full flex items-center justify-center shadow-lg">
+                <span class="text-[#39A900] font-bold text-2xl">SENA</span>
+            </div>
+        </div>
+
+        <!-- Panel Derecho: Formularios -->
+        <div class="w-full md:w-1/2 p-10 relative">
+            
+            <!-- FORMULARIO DE LOGIN -->
+            <div id="login-form" class="transition-all duration-300">
+                <h2 class="text-2xl font-bold text-gray-800 mb-6">Iniciar Sesión</h2>
+                <form action="/login" method="POST" class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Correo Institucional (@sena.edu.co)</label>
+                        <input type="email" name="correo" class="w-full mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#39A900]" placeholder="tu.usuario@sena.edu.co" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Contraseña</label>
+                        <input type="password" name="password" class="w-full mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#39A900]" placeholder="••••••••" required>
+                    </div>
+                    <button type="submit" class="w-full bg-[#39A900] text-white py-2 rounded-lg font-semibold hover:bg-green-700 transition">Ingresar</button>
+                </form>
+                <p class="mt-4 text-sm text-center text-gray-600">
+                    ¿No tienes cuenta? <button onclick="toggleForms()" class="text-[#39A900] font-bold hover:underline">Regístrate aquí</button>
+                </p>
+            </div>
+
+            <!-- FORMULARIO DE REGISTRO -->
+            <div id="register-form" class="hidden transition-all duration-300">
+                <h2 class="text-2xl font-bold text-gray-800 mb-6">Registro de Instructor</h2>
+                <form action="/registrar" method="POST" class="space-y-4">
+                    <div class="flex gap-4">
+                        <div class="w-1/2">
+                            <label class="block text-sm font-medium text-gray-700">Tipo Doc.</label>
+                            <select name="tipo_documento" class="w-full mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#39A900]">
+                                <option value="CC">CC</option>
+                                <option value="CE">CE</option>
+                            </select>
+                        </div>
+                        <div class="w-1/2">
+                            <label class="block text-sm font-medium text-gray-700">Número</label>
+                            <input type="text" name="numero_documento" class="w-full mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#39A900]" required>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Nombres y Apellidos</label>
+                        <input type="text" name="nombres_apellidos" class="w-full mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#39A900]" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Correo Institucional</label>
+                        <input type="email" name="correo" class="w-full mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#39A900]" placeholder="ejemplo@sena.edu.co" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Celular</label>
+                        <input type="text" name="celular" class="w-full mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#39A900]" required>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Tipo de Vinculación</label>
+                        <select name="tipo_vinculo_laboral" class="w-full mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#39A900]">
+                            <option value="Prestación de Servicios">Prestación de Servicios</option>
+                            <option value="Carrera Administrativa">Carrera Administrativa</option>
+                            <option value="Nombramiento Provisional">Nombramiento Provisional</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Contraseña</label>
+                        <input type="password" name="password" class="w-full mt-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-[#39A900]" required>
+                    </div>
+                    <button type="submit" class="w-full bg-[#39A900] text-white py-2 rounded-lg font-semibold hover:bg-green-700 transition">Crear Cuenta</button>
+                </form>
+                <p class="mt-4 text-sm text-center text-gray-600">
+                    ¿Ya tienes cuenta? <button onclick="toggleForms()" class="text-[#39A900] font-bold hover:underline">Inicia sesión</button>
+                </p>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Script para alternar formularios -->
+    <script>
+        function toggleForms() {
+            const loginForm = document.getElementById('login-form');
+            const registerForm = document.getElementById('register-form');
+            loginForm.classList.toggle('hidden');
+            registerForm.classList.toggle('hidden');
+        }
+    </script>
+</body>
+</html>
