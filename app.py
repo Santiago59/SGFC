@@ -41,6 +41,17 @@ def inicializar_db():
             FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS cronograma (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            formacion_id INTEGER,
+            fecha TEXT,
+            hora_inicio TEXT,
+            hora_fin TEXT,
+            horas_sesion REAL,
+            FOREIGN KEY (formacion_id) REFERENCES formaciones (id) ON DELETE CASCADE
+        )
+    """)
     conexion.commit()
     conexion.close()
 
@@ -54,37 +65,95 @@ def consultar_sofiaplus(codigo_programa):
         page = context.new_page()
         
         try:
-            # 1. Ir al portal
             page.goto("http://senasofiaplus.edu.co/sofia-public/")
-            
-            # 2. Acceder al frame contenedor del login
             frame = page.frame_locator("iframe")
-            
-            # 3. Llenar usuario y contraseña usando el mismo objeto frame
             frame.locator('input[name="ingreso"]').fill('34567979')
             frame.locator('input[name="josso_password"]').fill('1234567910111Aj$')
-            
-            # 4. Dar clic en el botón ingresar dentro del frame
             frame.locator('button:has-text("INGRESAR"), input[value="Ingresar"]').click()
             
-            # 5. Seleccionar el rol de Asesor de Red y disparar el evento change para JSF
             page.select_option('#seleccionRol\\:roles', label="Asesor de Red")
             page.evaluate("document.querySelector('#seleccionRol\\\\:roles').dispatchEvent(new Event('change', { bubbles: true }))")
             page.wait_for_load_state('networkidle')
             
-            # 6. Navegar por los menús laterales
             page.click('#menu_lateral a:has-text("Diseño Curricular")')
             page.click('#menu_lateral ul.nav-second-level a:has(span)')
             page.click('#menu_lateral a:has-text("Administracion de programas")')
 
-            # 7. Llenar el código del programa y consultar
-            page.fill('input[id*="codigo"], input[placeholder*="Código"]', codigo_programa)
-            page.click('button:has-text("Consultar"), input[value*="Consultar"]')
+            selector_tipo = '[id$="selTipoPrograma"]'
+            try:
+                page.wait_for_selector(selector_tipo, timeout=5000)
+                page.select_option(selector_tipo, value="C")
+                page.evaluate(f"document.querySelector('{selector_tipo}').dispatchEvent(new Event('change', {{ bubbles: true }}))")
+            except:
+                frame_contenido = page.frame_locator('iframe[name="contenido"], iframe[src*="disenocurricular"]')
+                frame_contenido.locator(selector_tipo).wait_for(timeout=10000)
+                frame_contenido.locator(selector_tipo).select_option("C")
             
+            page.wait_for_load_state('networkidle')
+
+            selector_estado = '[id$="selEstado"]'
+            try:
+                page.wait_for_selector(selector_estado, timeout=5000)
+                page.select_option(selector_estado, value="3")
+                page.evaluate(f"document.querySelector('{selector_estado}').dispatchEvent(new Event('change', {{ bubbles: true }}))")
+            except:
+                frame_contenido.locator(selector_estado).wait_for(timeout=10000)
+                frame_contenido.locator(selector_estado).select_option("3")
+
+            page.wait_for_load_state('networkidle')
+
+            selector_nivel = '[id$="selNivelPrograma"]'
+            try:
+                page.wait_for_selector(selector_nivel, timeout=5000)
+                page.select_option(selector_nivel, value="8")
+                page.evaluate(f"document.querySelector('{selector_nivel}').dispatchEvent(new Event('change', {{ bubbles: true }}))")
+            except:
+                frame_contenido.locator(selector_nivel).wait_for(timeout=10000)
+                frame_contenido.locator(selector_nivel).select_option("8")
+
+            page.wait_for_load_state('networkidle')
+
+            selector_codigo = '[id$="codigoPrograma"]'
+            try:
+                page.wait_for_selector(selector_codigo, timeout=5000)
+                page.fill(selector_codigo, codigo_programa)
+            except:
+                frame_contenido.locator(selector_codigo).wait_for(timeout=10000)
+                frame_contenido.locator(selector_codigo).fill(codigo_programa)
+
+            selector_boton = '[id$="formAdmin:cmdlnkBuscar"]'
+            try:
+                page.wait_for_selector(selector_boton, timeout=5000)
+                page.click(selector_boton)
+            except:
+                frame_contenido.locator(selector_boton).wait_for(timeout=10000)
+                frame_contenido.locator(selector_boton).click()
+
+            selector_detalle = '[id$="formTabla:dtProgramas:0:clConsultar"]'
+            try:
+                page.wait_for_selector(selector_detalle, timeout=5000)
+                page.click(selector_detalle)
+            except:
+                frame_contenido.locator(selector_detalle).wait_for(timeout=10000)
+                frame_contenido.locator(selector_detalle).click()
+
+            page.wait_for_load_state('networkidle')
+
+            try:
+                page.wait_for_selector('[id$="denominacion"]', timeout=10000)
+                nombre_val = page.locator('[id$="denominacion"]').inner_text()
+                version_val = page.locator('[id$="version"]').inner_text()
+                duracion_val = page.locator('[id$="duracionMaximaC"]').inner_text() + " Horas"
+            except:
+                frame_detalle = page.frame_locator('iframe[name="contenido"]')
+                nombre_val = frame_detalle.locator('[id$="denominacion"]').inner_text()
+                version_val = frame_detalle.locator('[id$="version"]').inner_text()
+                duracion_val = frame_detalle.locator('[id$="duracionMaximaC"]').inner_text() + " Horas"
+
             info = {
-                "nombre": f"PROGRAMA OFICIAL ({codigo_programa})",
-                "version": "100",
-                "duracion": "880 Horas"
+                "nombre": nombre_val.strip(),
+                "version": version_val.strip(),
+                "duracion": duracion_val.strip()
             }
             
             browser.close()
@@ -94,6 +163,130 @@ def consultar_sofiaplus(codigo_programa):
             print(f"Error en la automatización con Playwright: {e}")
             browser.close()
             return None
+
+# Función de Playwright para verificar cruces de horarios en Sofia Plus
+def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=False)
+        context = browser.new_context()
+        page = context.new_page()
+        
+        try:
+            # Consultar la cédula real del instructor actual en la base de datos
+            conexion = obtener_conexion()
+            cursor = conexion.cursor()
+            cursor.execute("SELECT numero_documento FROM usuarios WHERE id = ?", (usuario_id,))
+            usuario_db = cursor.fetchone()
+            conexion.close()
+            
+            if not usuario_db or not usuario_db['numero_documento']:
+                print("Error: No se encontró el número de documento del usuario en la base de datos.")
+                browser.close()
+                return []
+            
+            cedula_instructor = usuario_db['numero_documento'].strip()
+
+            page.goto("http://senasofiaplus.edu.co/sofia-public/")
+            frame = page.frame_locator("iframe")
+            frame.locator('input[name="ingreso"]').fill('34567979')
+            frame.locator('input[name="josso_password"]').fill('1234567910111Aj$')
+            frame.locator('button:has-text("INGRESAR"), input[value="Ingresar"]').click()
+            
+            page.select_option('#seleccionRol\\:roles', label="Gestión Desarrollo Curricular")
+            page.evaluate("document.querySelector('#seleccionRol\\\\:roles').dispatchEvent(new Event('change', { bubbles: true }))")
+            page.wait_for_load_state('networkidle')
+
+            # 1. Nivel 1: Menú principal "Gestión de Ambientes"
+            page.locator('#menu_lateral a:has-text("Gestión de Ambientes")').last.click()
+            page.wait_for_timeout(500)
+            
+            # 2. Nivel 2: Submenú "Gestion Ambientes"
+            page.locator('#menu_lateral a:has-text("Gestion Ambientes")').last.click(force=True)
+            page.wait_for_timeout(500)
+
+            # 3. Nivel 3: Clic exacto en "Instructores" mediante JavaScript
+            page.evaluate("""() => {
+                const links = document.querySelectorAll('#menu_lateral ul.nav-third-level li > a');
+                for (let link of links) {
+                    if (link.textContent.trim() === 'Instructores') {
+                        link.click();
+                        break;
+                    }
+                }
+            }""")
+            page.wait_for_timeout(500)
+
+            # 4. Nivel 4: Clic en la opción final por su URL característica
+            page.evaluate("""() => {
+                const links = document.querySelectorAll('a[href*="actualizarVigenciaDedicacionInstructores.faces"]');
+                if (links.length > 0) {
+                    links[links.length - 1].click();
+                }
+            }""")
+
+            page.wait_for_load_state('networkidle')
+
+            # Definir el frame de contenido correctamente dentro del try
+            frame_contenido = page.frame_locator('iframe[name="contenido"], iframe[src*="disenocurricular"], iframe[src*="gesambiente"]')
+
+            # 5. Hacer clic en el botón de búsqueda del instructor usando el selector seguro
+            selector_pop = 'a[id$="popFuncionario"]'
+            try:
+                page.wait_for_selector(selector_pop, timeout=5000)
+                page.click(selector_pop)
+            except:
+                frame_contenido.locator(selector_pop).wait_for(timeout=10000)
+                frame_contenido.locator(selector_pop).click(force=True)
+
+            page.wait_for_timeout(1500) # Esperar a que la ventana modal emerja
+
+            # 6. Buscar el iframe anidado del modal (dialogContentfuncDialog) y rellenar la cédula
+            selector_doc = 'input[id$="inputIdentificacion"]'
+            selector_btn_buscar = 'input[id$="btnSearch"], input[id$="btnsearch"], input[value="Consultar"]'
+            
+            frame_modal_encontrado = None
+            for f in page.frames:
+                try:
+                    if f.locator(selector_doc).count() > 0:
+                        frame_modal_encontrado = f
+                        break
+                except:
+                    continue
+
+            if frame_modal_encontrado:
+                frame_modal_encontrado.locator(selector_doc).fill(cedula_instructor)
+                frame_modal_encontrado.locator(selector_btn_buscar).first.click(force=True)
+            else:
+                frame_modal = frame_contenido.frame_locator('iframe[id*="funcDialog"], iframe[name*="funcDialog"], iframe')
+                frame_modal.locator(selector_doc).wait_for(timeout=10000)
+                frame_modal.locator(selector_doc).fill(cedula_instructor)
+                frame_modal.locator(selector_btn_buscar).first.click(force=True)
+
+            page.wait_for_timeout(2000)
+
+            # 7. Hacer clic en el botón de selección del instructor en la tabla resultante (:cmdlnkShow o :imgSelec)
+            selector_seleccionar = 'a[id$=":cmdlnkShow"], img[id$=":imgSelec"]'
+            try:
+                if frame_modal_encontrado:
+                    frame_modal_encontrado.locator(selector_seleccionar).first.click(force=True)
+                else:
+                    frame_modal.locator(selector_seleccionar).first.click(force=True)
+            except:
+                page.click(selector_seleccionar)
+
+            page.wait_for_timeout(2000) # Esperar a que se cierre el modal y cargue
+            
+            cruces_encontrados = []
+            
+            # Siguiente paso: Seleccionar el resultado de la tabla y extraer la programación...
+
+            browser.close()
+            return cruces_encontrados
+            
+        except Exception as e:
+            print(f"Error verificando cruces en Sofia Plus: {e}")
+            browser.close()
+            return []
         
 @app.route('/')
 def index():
@@ -153,7 +346,15 @@ def board():
     conexion = obtener_conexion()
     cursor = conexion.cursor()
     cursor.execute("SELECT * FROM formaciones WHERE usuario_id = ?", (session['usuario_id'],))
-    formaciones = cursor.fetchall()
+    formaciones_rows = cursor.fetchall()
+    
+    formaciones = []
+    for f in formaciones_rows:
+        f_dict = dict(f)
+        cursor.execute("SELECT * FROM cronograma WHERE formacion_id = ? ORDER BY fecha ASC", (f['id'],))
+        f_dict['sesiones'] = cursor.fetchall()
+        formaciones.append(f_dict)
+        
     conexion.close()
 
     return render_template('board.html', formaciones=formaciones, nombres=session['nombres'])
@@ -169,7 +370,6 @@ def registrar_formacion():
         
     jornada = request.form.get('jornada', 'Diurna')
 
-    # Ejecutamos la automatización para traer la info de Sofia Plus
     info_programa = consultar_sofiaplus(codigo_programa)
 
     if codigo_programa and info_programa:
@@ -192,6 +392,54 @@ def registrar_formacion():
 
     return redirect(url_for('board'))
 
+@app.route('/guardar_cronograma/<int:formacion_id>', methods=['POST'])
+def guardar_cronograma(formacion_id):
+    if 'usuario_id' not in session:
+        return redirect(url_for('index'))
+
+    fechas = request.form.getlist('fecha[]')
+    horas_inicio = request.form.getlist('hora_inicio[]')
+    horas_fin = request.form.getlist('hora_fin[]')
+    horas_sesion = request.form.getlist('horas_sesion[]')
+
+    # Empaquetamos las sesiones enviadas desde el formulario de manera segura
+    nuevas_sesiones = []
+    for f, hi, hf, hs in zip(fechas, horas_inicio, horas_fin, horas_sesion):
+        if f and hi and hf and hs:
+            nuevas_sesiones.append({
+                "fecha": f, 
+                "hora_inicio": hi, 
+                "hora_fin": hf, 
+                "horas_sesion": float(hs)
+            })
+
+    # Verificación de cruce mediante Playwright en Sofia Plus antes de guardar
+    cruces = verificar_cruce_sofiaplus(nuevas_sesiones, session['usuario_id'])
+
+    if cruces:
+        detalle_cruces = ", ".join([f"Fecha: {c['fecha']} ({c['horario']})" for c in cruces])
+        return f"""
+            <script>
+                alert('¡Cruce de horario detectado en Sofia Plus! El instructor ya tiene ocupado en:\n{detalle_cruces}');
+                window.location.href = '/board';
+            </script>
+        """
+
+    conexion = obtener_conexion()
+    cursor = conexion.cursor()
+    cursor.execute("DELETE FROM cronograma WHERE formacion_id = ?", (formacion_id,))
+
+    for sesion in nuevas_sesiones:
+        cursor.execute("""
+            INSERT INTO cronograma (formacion_id, fecha, hora_inicio, hora_fin, horas_sesion)
+            VALUES (?, ?, ?, ?, ?)
+        """, (formacion_id, sesion["fecha"], sesion["hora_inicio"], sesion["hora_fin"], sesion["horas_sesion"]))
+
+    conexion.commit()
+    conexion.close()
+
+    return redirect(url_for('board'))
+
 @app.route('/actualizar_estado/<int:id>/<estado>')
 def actualizar_estado(id, estado):
     if 'usuario_id' not in session:
@@ -199,6 +447,26 @@ def actualizar_estado(id, estado):
         
     conexion = obtener_conexion()
     cursor = conexion.cursor()
+    estados_validos = {'programada', 'en_ejecucion', 'finalizada'}
+    if estado not in estados_validos:
+        conexion.close()
+        return "Error: Estado no válido.", 400
+
+    cursor.execute("SELECT duracion FROM formaciones WHERE id = ? AND usuario_id = ?", (id, session['usuario_id']))
+    formacion = cursor.fetchone()
+    if not formacion:
+        conexion.close()
+        return "Error: Formación no encontrada.", 404
+
+    if estado == 'en_ejecucion':
+        coincidencia_duracion = re.search(r'(\d+(?:[.,]\d+)?)', formacion['duracion'])
+        meta_horas = float(coincidencia_duracion.group(1).replace(',', '.')) if coincidencia_duracion else 0
+        cursor.execute("SELECT COALESCE(SUM(horas_sesion), 0) AS total FROM cronograma WHERE formacion_id = ?", (id,))
+        total_horas = cursor.fetchone()['total']
+        if meta_horas <= 0 or abs(total_horas - meta_horas) >= 0.01:
+            conexion.close()
+            return "Error: Debe completar el cronograma antes de iniciar la formación.", 400
+
     cursor.execute("UPDATE formaciones SET estado = ? WHERE id = ? AND usuario_id = ?", (estado, id, session['usuario_id']))
     conexion.commit()
     conexion.close()

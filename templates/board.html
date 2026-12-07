@@ -44,14 +44,49 @@
                 </h3>
                 <div class="space-y-4">
                     {% for f in formaciones if f.estado == 'programada' %}
-                        <div class="bg-gray-50 border border-gray-200 rounded-xl p-4 shadow-sm space-y-2">
+                        <div class="bg-gray-50 border border-gray-200 rounded-xl p-4 shadow-sm space-y-3" data-formacion-id="{{ f.id }}">
                             <h4 class="font-bold text-gray-800">{{ f.programa }}</h4>
                             <p class="text-xs text-green-700 font-semibold">Código: {{ f.codigo_programa }} | Versión: {{ f.version }}</p>
                             <p class="text-sm text-gray-600">Ficha: <span class="font-semibold">{{ f.ficha }}</span></p>
-                            <p class="text-sm text-gray-600">Duración: {{ f.duracion }}</p>
+                            <p class="text-sm text-gray-600">Duración Oficial: <span id="duracion-meta-{{ f.id }}" class="font-bold text-gray-800">{{ f.duracion }}</span></p>
                             <p class="text-sm text-gray-600">Jornada: {{ f.jornada }}</p>
-                            <div class="flex justify-end pt-2">
-                                <a href="/actualizar_estado/{{ f.id }}/en_ejecucion" class="text-xs bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700 transition">Iniciar &rarr;</a>
+
+                            <!-- Sección de Cronograma Flexible -->
+                            <div class="border-t pt-3 mt-2">
+                                <div class="flex justify-between items-center mb-2">
+                                    <h5 class="text-xs font-bold text-gray-700 uppercase tracking-wide">Cronograma</h5>
+                                    <button type="button" class="btn-abrir-modal text-[11px] bg-green-600 text-white px-2 py-1 rounded hover:bg-green-700 transition font-medium">📅 Selección Masiva</button>
+                                </div>
+                                
+                                <form action="/guardar_cronograma/{{ f.id }}" method="POST" id="form-cronograma-{{ f.id }}" class="space-y-2">
+                                    <div id="sesiones-container-{{ f.id }}" class="space-y-2 max-h-48 overflow-y-auto p-1">
+                                        {% if f.sesiones %}
+                                            {% for s in f.sesiones %}
+                                                <div class="flex gap-1 items-center sesion-row bg-white p-2 rounded border">
+                                                    <input type="date" name="fecha[]" value="{{ s.fecha }}" class="w-28 text-xs border rounded p-1" required>
+                                                    <input type="time" name="hora_inicio[]" value="{{ s.hora_inicio }}" class="w-20 text-xs border rounded p-1 hora-inicio" required>
+                                                    <input type="time" name="hora_fin[]" value="{{ s.hora_fin }}" class="w-20 text-xs border rounded p-1 hora-fin" required>
+                                                    <input type="hidden" name="horas_sesion[]" value="{{ s.horas_sesion }}" class="horas-sesion-input">
+                                                    <span class="text-xs text-gray-500 w-12 text-right font-semibold">{{ s.horas_sesion }}h</span>
+                                                    <button type="button" class="btn-remover text-red-500 font-bold px-1 text-xs">×</button>
+                                                </div>
+                                            {% endfor %}
+                                        {% endif %}
+                                    </div>
+
+                                    <button type="button" class="btn-agregar text-xs bg-gray-200 text-gray-700 px-2 py-1 rounded hover:bg-gray-300 font-medium">+ Agregar Sesión</button>
+
+                                    <div class="text-xs flex justify-between pt-2 border-t">
+                                        <span>Programado: <strong id="acumulado-{{ f.id }}">0</strong>h</span>
+                                        <span>Meta: <strong id="meta-{{ f.id }}">0</strong>h</span>
+                                    </div>
+                                    <p id="alerta-horas-{{ f.id }}" class="text-[10px] text-red-600 font-semibold hidden">Las horas programadas deben coincidir exactamente con la duración oficial.</p>
+
+                                    <div class="flex justify-between pt-2">
+                                        <button type="submit" id="btn-guardar-{{ f.id }}" class="text-xs bg-[#39A900] text-white px-3 py-1.5 rounded hover:bg-green-700 transition font-semibold opacity-50 cursor-not-allowed" disabled>Guardar Cronograma</button>
+                                        <a href="/actualizar_estado/{{ f.id }}/en_ejecucion" class="text-xs bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 transition">Iniciar &rarr;</a>
+                                    </div>
+                                </form>
                             </div>
                         </div>
                     {% endfor %}
@@ -74,6 +109,16 @@
                             <p class="text-sm text-gray-600">Ficha: <span class="font-semibold">{{ f.ficha }}</span></p>
                             <p class="text-sm text-gray-600">Duración: {{ f.duracion }}</p>
                             <p class="text-sm text-gray-600">Jornada: {{ f.jornada }}</p>
+                            
+                            {% if f.sesiones %}
+                            <div class="text-xs bg-white p-2 rounded border space-y-1">
+                                <span class="font-semibold text-gray-700">Cronograma:</span>
+                                {% for s in f.sesiones %}
+                                    <div class="text-gray-600">• {{ s.fecha }} ({{ s.hora_inicio }} - {{ s.hora_fin }} = {{ s.horas_sesion }}h)</div>
+                                {% endfor %}
+                            </div>
+                            {% endif %}
+
                             <div class="flex justify-between pt-2">
                                 <a href="/actualizar_estado/{{ f.id }}/programada" class="text-xs bg-gray-300 text-gray-700 px-2 py-1 rounded hover:bg-gray-400 transition">&larr; Volver</a>
                                 <a href="/actualizar_estado/{{ f.id }}/finalizada" class="text-xs bg-green-600 text-white px-3 py-1 rounded hover:bg-green-700 transition">Finalizar &rarr;</a>
@@ -110,5 +155,344 @@
         </div>
 
     </div>
+
+    <!-- VENTANA EMERGENTE (MODAL) CON CALENDARIO INTERACTIVO Y SELECCIÓN MÚLTIPLE -->
+    <div id="modal-calendario" class="fixed inset-0 bg-black bg-opacity-50 hidden flex justify-center items-center z-50 p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 class="font-bold text-lg text-gray-800">Programación Masiva por Calendario</h3>
+                <button type="button" id="btn-cerrar-modal" class="text-gray-500 hover:text-gray-700 font-bold text-xl">&times;</button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <!-- Columna Izquierda: Calendario Visual del Mes -->
+                <div class="border rounded-xl p-3 bg-gray-50">
+                    <div class="flex justify-between items-center mb-2">
+                        <button type="button" id="mes-anterior" class="text-xs bg-white border px-2 py-1 rounded hover:bg-gray-100 font-bold">&larr;</button>
+                        <span id="mes-anio-titulo" class="text-xs font-bold text-gray-800">Mes Año</span>
+                        <button type="button" id="mes-siguiente" class="text-xs bg-white border px-2 py-1 rounded hover:bg-gray-100 font-bold">&rarr;</button>
+                    </div>
+                    <!-- Días de la semana -->
+                    <div class="grid grid-cols-7 text-center text-[10px] font-bold text-gray-500 mb-1">
+                        <span>Lu</span><span>Ma</span><span>Mi</span><span>Ju</span><span>Vi</span><span>Sa</span><span>Do</span>
+                    </div>
+                    <!-- Cuadrícula de días -->
+                    <div id="calendario-grid" class="grid grid-cols-7 gap-1 text-center text-xs">
+                        <!-- Generado por JS -->
+                    </div>
+                </div>
+
+                <!-- Columna Derecha: Fechas seleccionadas y horarios -->
+                <div class="space-y-3 flex flex-col justify-between">
+                    <div class="space-y-3">
+                        <div>
+                            <label class="block text-xs font-medium text-gray-700 mb-1">O agregar fecha individual:</label>
+                            <div class="flex gap-1">
+                                <input type="date" id="input-fecha-selector" class="w-full text-xs border rounded-lg p-1.5">
+                                <button type="button" id="btn-add-fecha" class="text-xs bg-gray-200 text-gray-700 px-2 py-1.5 rounded-lg border hover:bg-gray-300 font-bold">+</button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-medium text-gray-700 mb-1">Fechas Seleccionadas:</label>
+                            <div id="lista-fechas-masivas" class="border rounded-lg p-2 h-24 overflow-y-auto bg-white flex flex-wrap gap-1 content-start text-xs">
+                                <span class="text-gray-400 italic">Haz clic en los días del calendario o añade fechas.</span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <label class="block text-xs font-medium text-gray-700 mb-1">Hora Inicio</label>
+                                <input type="time" id="modal-hora-inicio" value="07:00" class="w-full text-xs border rounded-lg p-1.5" required>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-gray-700 mb-1">Hora Fin</label>
+                                <input type="time" id="modal-hora-fin" value="11:00" class="w-full text-xs border rounded-lg p-1.5" required>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-3 border-t">
+                <button type="button" id="btn-cancelar-modal" class="px-4 py-2 text-xs bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300">Cancelar</button>
+                <button type="button" id="btn-aplicar-modal" class="px-4 py-2 text-xs bg-[#39A900] text-white rounded-lg font-semibold hover:bg-green-700">Aplicar al Cronograma</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Script JavaScript con Calendario Visual e Interactivo -->
+    <script>
+        let fechasMasivasTemp = [];
+        let formacionActualId = null;
+        let fechaActualCalendario = new Date();
+
+        function renderizarCalendario() {
+            const anio = fechaActualCalendario.getFullYear();
+            const mes = fechaActualCalendario.getMonth();
+
+            const nombresMeses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+            document.getElementById('mes-anio-titulo').textContent = `${nombresMeses[mes]} ${anio}`;
+
+            const grid = document.getElementById('calendario-grid');
+            grid.innerHTML = '';
+
+            // Primer día del mes
+            const primerDiaIndex = new Date(anio, mes, 1).getDay();
+            // Ajustar para que la semana empiece en Lunes (0 = Lunes, 6 = Domingo)
+            let primerDiaLunes = primerDiaIndex - 1;
+            if (primerDiaLunes === -1) primerDiaLunes = 6;
+
+            // Total de días del mes
+            const ultimoDia = new Date(anio, mes + 1, 0).getDate();
+
+            // Espacios en blanco para los días del mes anterior
+            for (let i = 0; i < primerDiaLunes; i++) {
+                const emptyCell = document.createElement('div');
+                grid.appendChild(emptyCell);
+            }
+
+            // Días del mes
+            for (let dia = 1; dia <= ultimoDia; dia++) {
+                const mesStr = String(mes + 1).padStart(2, '0');
+                const diaStr = String(dia).padStart(2, '0');
+                const fechaStr = `${anio}-${mesStr}-${diaStr}`;
+
+                const cell = document.createElement('button');
+                cell.type = 'button';
+                cell.textContent = dia;
+                cell.className = 'h-7 w-7 rounded-full flex items-center justify-center text-xs mx-auto transition font-medium';
+
+                if (fechasMasivasTemp.includes(fechaStr)) {
+                    cell.className += ' bg-[#39A900] text-white shadow';
+                } else {
+                    cell.className += ' hover:bg-gray-200 text-gray-700 bg-white border';
+                }
+
+                cell.addEventListener('click', () => {
+                    if (fechasMasivasTemp.includes(fechaStr)) {
+                        fechasMasivasTemp = fechasMasivasTemp.filter(f => f !== fechaStr);
+                    } else {
+                        fechasMasivasTemp.push(fechaStr);
+                        fechasMasivasTemp.sort();
+                    }
+                    renderizarCalendario();
+                    renderizarFechasMasivasTags();
+                });
+
+                grid.appendChild(cell);
+            }
+        }
+
+        function extraerHorasMeta(textoDuracion) {
+            const match = textoDuracion.match(/(\d+)/);
+            return match ? parseInt(match[0], 10) : 0;
+        }
+
+        function calcularSesion(row) {
+            const ini = row.querySelector('.hora-inicio').value;
+            const fin = row.querySelector('.hora-fin').value;
+            const inputHoras = row.querySelector('.horas-sesion-input');
+            const spanLabel = row.querySelector('span');
+
+            if (ini && fin) {
+                const [hIni, mIni] = ini.split(':').map(Number);
+                const [hFin, mFin] = fin.split(':').map(Number);
+                const minutosIni = hIni * 60 + mIni;
+                const minutosFin = hFin * 60 + mFin;
+                
+                let diffMin = minutosFin - minutosIni;
+                if (diffMin < 0) diffMin = 0;
+                
+                const horas = diffMin / 60;
+                inputHoras.value = horas;
+                spanLabel.textContent = horas.toFixed(1) + 'h';
+            } else {
+                inputHoras.value = 0;
+                spanLabel.textContent = '0h';
+            }
+        }
+
+        function actualizarTotales(formacionId) {
+            const container = document.getElementById(`sesiones-container-${formacionId}`);
+            if (!container) return;
+            const rows = container.querySelectorAll('.sesion-row');
+            
+            let totalAcumulado = 0;
+            rows.forEach(row => {
+                calcularSesion(row);
+                totalAcumulado += parseFloat(row.querySelector('.horas-sesion-input').value || 0);
+            });
+
+            const spanMeta = document.getElementById(`duracion-meta-${formacionId}`);
+            if (!spanMeta) return;
+            const metaHoras = extraerHorasMeta(spanMeta.textContent);
+
+            document.getElementById(`acumulado-${formacionId}`).textContent = totalAcumulado;
+            document.getElementById(`meta-${formacionId}`).textContent = metaHoras;
+
+            const btnGuardar = document.getElementById(`btn-guardar-${formacionId}`);
+            const alerta = document.getElementById(`alerta-horas-${formacionId}`);
+
+            if (totalAcumulado === metaHoras && metaHoras > 0) {
+                btnGuardar.disabled = false;
+                btnGuardar.classList.remove('opacity-50', 'cursor-not-allowed');
+                alerta.classList.add('hidden');
+            } else {
+                btnGuardar.disabled = true;
+                btnGuardar.classList.add('opacity-50', 'cursor-not-allowed');
+                alerta.classList.remove('hidden');
+            }
+        }
+
+        function agregarSesion(formacionId) {
+            const container = document.getElementById(`sesiones-container-${formacionId}`);
+            const div = document.createElement('div');
+            div.className = 'flex gap-1 items-center sesion-row bg-white p-2 rounded border';
+            div.innerHTML = `
+                <input type="date" name="fecha[]" class="w-28 text-xs border rounded p-1" required>
+                <input type="time" name="hora_inicio[]" class="w-20 text-xs border rounded p-1 hora-inicio" required>
+                <input type="time" name="hora_fin[]" class="w-20 text-xs border rounded p-1 hora-fin" required>
+                <input type="hidden" name="horas_sesion[]" value="0" class="horas-sesion-input">
+                <span class="text-xs text-gray-500 w-12 text-right font-semibold">0h</span>
+                <button type="button" class="btn-remover text-red-500 font-bold px-1 text-xs">×</button>
+            `;
+            container.appendChild(div);
+            
+            div.querySelectorAll('.hora-inicio, .hora-fin').forEach(input => {
+                input.addEventListener('change', () => actualizarTotales(formacionId));
+            });
+            div.querySelector('.btn-remover').addEventListener('click', function() {
+                div.remove();
+                actualizarTotales(formacionId);
+            });
+
+            actualizarTotales(formacionId);
+        }
+
+        function renderizarFechasMasivasTags() {
+            const contenedor = document.getElementById('lista-fechas-masivas');
+            if (fechasMasivasTemp.length === 0) {
+                contenedor.innerHTML = '<span class="text-gray-400 italic">Haz clic en los días del calendario o añade fechas.</span>';
+                return;
+            }
+            contenedor.innerHTML = '';
+            fechasMasivasTemp.forEach(fecha => {
+                const tag = document.createElement('span');
+                tag.className = 'bg-green-100 text-green-800 px-2 py-0.5 rounded flex items-center gap-1 font-medium';
+                tag.innerHTML = `${fecha} <button type="button" data-fecha="${fecha}" class="btn-del-tag text-red-500 font-bold ml-1">×</button>`;
+                contenedor.appendChild(tag);
+            });
+
+            contenedor.querySelectorAll('.btn-del-tag').forEach(btn => {
+                btn.addEventListener('click', function() {
+                    const f = this.getAttribute('data-fecha');
+                    fechasMasivasTemp = fechasMasivasTemp.filter(item => item !== f);
+                    renderizarCalendario();
+                    renderizarFechasMasivasTags();
+                });
+            });
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            document.querySelectorAll('[data-formacion-id]').forEach(card => {
+                const id = card.getAttribute('data-formacion-id');
+                actualizarTotales(id);
+
+                card.querySelector('.btn-abrir-modal').addEventListener('click', () => {
+                    formacionActualId = id;
+                    fechasMasivasTemp = [];
+                    fechaActualCalendario = new Date();
+                    renderizarCalendario();
+                    renderizarFechasMasivasTags();
+                    document.getElementById('modal-calendario').classList.remove('hidden');
+                });
+
+                card.querySelector('.btn-agregar').addEventListener('click', () => {
+                    agregarSesion(id);
+                });
+
+                card.querySelectorAll('.btn-remover').forEach(btn => {
+                    btn.addEventListener('click', function() {
+                        this.closest('.sesion-row').remove();
+                        actualizarTotales(id);
+                    });
+                });
+
+                card.querySelectorAll('.hora-inicio, .hora-fin').forEach(input => {
+                    input.addEventListener('change', () => actualizarTotales(id));
+                });
+            });
+
+            const modal = document.getElementById('modal-calendario');
+            
+            document.getElementById('btn-cerrar-modal').addEventListener('click', () => modal.classList.add('hidden'));
+            document.getElementById('btn-cancelar-modal').addEventListener('click', () => modal.classList.add('hidden'));
+
+            // Cambiar de mes en el calendario
+            document.getElementById('mes-anterior').addEventListener('click', () => {
+                fechaActualCalendario.setMonth(fechaActualCalendario.getMonth() - 1);
+                renderizarCalendario();
+            });
+            document.getElementById('mes-siguiente').addEventListener('click', () => {
+                fechaActualCalendario.setMonth(fechaActualCalendario.getMonth() + 1);
+                renderizarCalendario();
+            });
+
+            // Añadir fecha individual desde el input de fecha en el modal
+            document.getElementById('btn-add-fecha').addEventListener('click', () => {
+                const fechaInput = document.getElementById('input-fecha-selector');
+                const fechaVal = fechaInput.value;
+                if (fechaVal && !fechasMasivasTemp.includes(fechaVal)) {
+                    fechasMasivasTemp.push(fechaVal);
+                    fechasMasivasTemp.sort();
+                    renderizarCalendario();
+                    renderizarFechasMasivasTags();
+                }
+                fechaInput.value = '';
+            });
+
+            document.getElementById('btn-aplicar-modal').addEventListener('click', () => {
+                if (fechasMasivasTemp.length === 0) {
+                    alert('Por favor selecciona al menos una fecha en el calendario.');
+                    return;
+                }
+                const horaInicio = document.getElementById('modal-hora-inicio').value;
+                const horaFin = document.getElementById('modal-hora-fin').value;
+
+                if (!horaInicio || !horaFin) {
+                    alert('Por favor define la hora de inicio y de fin.');
+                    return;
+                }
+
+                const container = document.getElementById(`sesiones-container-${formacionActualId}`);
+                
+                fechasMasivasTemp.forEach(fecha => {
+                    const div = document.createElement('div');
+                    div.className = 'flex gap-1 items-center sesion-row bg-white p-2 rounded border';
+                    div.innerHTML = `
+                        <input type="date" name="fecha[]" value="${fecha}" class="w-28 text-xs border rounded p-1" required>
+                        <input type="time" name="hora_inicio[]" value="${horaInicio}" class="w-20 text-xs border rounded p-1 hora-inicio" required>
+                        <input type="time" name="hora_fin[]" value="${horaFin}" class="w-20 text-xs border rounded p-1 hora-fin" required>
+                        <input type="hidden" name="horas_sesion[]" value="0" class="horas-sesion-input">
+                        <span class="text-xs text-gray-500 w-12 text-right font-semibold">0h</span>
+                        <button type="button" class="btn-remover text-red-500 font-bold px-1 text-xs">×</button>
+                    `;
+                    container.appendChild(div);
+
+                    div.querySelectorAll('.hora-inicio, .hora-fin').forEach(input => {
+                        input.addEventListener('change', () => actualizarTotales(formacionActualId));
+                    });
+                    div.querySelector('.btn-remover').addEventListener('click', function() {
+                        div.remove();
+                        actualizarTotales(formacionActualId);
+                    });
+                });
+
+                actualizarTotales(formacionActualId);
+                modal.classList.add('hidden');
+            });
+        });
+    </script>
 </body>
 </html>
