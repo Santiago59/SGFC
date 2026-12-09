@@ -2,6 +2,7 @@ from flask import Flask, render_template, request, redirect, url_for, session
 import sqlite3
 from werkzeug.security import generate_password_hash, check_password_hash
 from playwright.sync_api import sync_playwright
+from datetime import datetime
 import re
 
 app = Flask(__name__)
@@ -164,7 +165,7 @@ def consultar_sofiaplus(codigo_programa):
             browser.close()
             return None
 
-# Función de Playwright para verificar cruces de horarios en Sofia Plus
+# Función de Playwright para verificar cruces de horarios y vigencia de contrato en Sofia Plus
 def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=False)
@@ -276,9 +277,148 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
 
             page.wait_for_timeout(2000) # Esperar a que se cierre el modal y cargue
             
-            cruces_encontrados = []
+            # 8. Hacer clic en el botón "Gestionar Tiempo"
+            selector_gestionar_tiempo = 'input[id$="btoCrearContratoAction"], input[value="Gestionar Tiempo"]'
+            try:
+                frame_contenido.locator(selector_gestionar_tiempo).first.wait_for(timeout=10000)
+                frame_contenido.locator(selector_gestionar_tiempo).first.click(force=True)
+            except:
+                page.locator(selector_gestionar_tiempo).first.wait_for(timeout=10000)
+                page.locator(selector_gestionar_tiempo).first.click(force=True)
+
+            page.wait_for_load_state('networkidle')
+            page.wait_for_timeout(2000)
             
-            # Siguiente paso: Seleccionar el resultado de la tabla y extraer la programación...
+            cruces_encontrados = []
+
+            # 9. Ubicar la tabla de contratos dtContratos, saltar a la última hoja y buscar "En Ejecución"
+            target_scope = None
+            if frame_contenido.locator('table[id$="dtContratos"]').count() > 0:
+                target_scope = frame_contenido
+            else:
+                for f in page.frames:
+                    try:
+                        if f.locator('table[id$="dtContratos"]').count() > 0:
+                            target_scope = f
+                            break
+                    except:
+                        continue
+
+            if not target_scope:
+                target_scope = frame_contenido
+
+            tabla_contratos = target_scope.locator('table[id$="dtContratos"]').first
+            tabla_contratos.wait_for(timeout=10000)
+
+            # Ir primero a la última hoja de la tabla usando el control exacto dsContratoslast
+            saltó_ultima = False
+            btn_last = target_scope.locator('a[id$="dsContratoslast"]').first
+            if btn_last.count() > 0:
+                try:
+                    prev_last_snap = target_scope.locator('table[id$="dtContratos"] tbody').inner_text()
+                    btn_last.scroll_into_view_if_needed()
+                    btn_last.click(force=True)
+                    page.wait_for_timeout(1200)
+                    curr_last_snap = target_scope.locator('table[id$="dtContratos"] tbody').inner_text()
+                    saltó_ultima = (curr_last_snap != prev_last_snap)
+                    print(f"[DEBUG PAGINACION] Clic en dsContratoslast -> cambió={saltó_ultima}")
+                except Exception as pe:
+                    print(f"[DEBUG PAGINACION] Error al pulsar dsContratoslast: {pe}")
+
+            def buscar_contrato_en_ejecucion(scope, pagina_num):
+                filas = scope.locator('table[id$="dtContratos"] tbody tr')
+                total_filas = filas.count()
+                print(f"[DEBUG CONTRATO] Revisando página/iteración {pagina_num} ({total_filas} filas)")
+                for idx in range(total_filas):
+                    celdas = filas.nth(idx).locator('td')
+                    if celdas.count() >= 5:
+                        num_contrato = (celdas.nth(0).text_content() or "").strip()
+                        fecha_ini_str = (celdas.nth(2).text_content() or "").strip()
+                        fecha_fin_str = (celdas.nth(3).text_content() or "").strip()
+                        estado_raw = (celdas.nth(4).text_content() or "").strip()
+                        estado_norm = re.sub(r'\s+', ' ', estado_raw.lower())
+                        print(f"   Fila {idx}: contrato={num_contrato!r} | ini={fecha_ini_str!r} | fin={fecha_fin_str!r} | estado={estado_raw!r}")
+                        if "ejecuci" in estado_norm or "ejecucion" in estado_norm:
+                            return {
+                                "contrato": num_contrato,
+                                "fecha_inicio": fecha_ini_str,
+                                "fecha_fin": fecha_fin_str,
+                                "estado": estado_raw
+                            }
+                return None
+
+            contrato_activo = None
+            for vuelta in range(15):
+                contrato_activo = buscar_contrato_en_ejecucion(target_scope, vuelta + 1)
+                if contrato_activo:
+                    break
+
+                # Retroceder a la hoja anterior usando dsContratosprevious
+                avanzado = False
+                btn_prev = target_scope.locator('a[id$="dsContratosprevious"]').first
+                if btn_prev.count() > 0:
+                    try:
+                        prev_snapshot = target_scope.locator('table[id$="dtContratos"] tbody').inner_text()
+                        btn_prev.scroll_into_view_if_needed()
+                        btn_prev.click(force=True)
+                        page.wait_for_timeout(1200)
+                        curr_snapshot = target_scope.locator('table[id$="dtContratos"] tbody').inner_text()
+                        if curr_snapshot != prev_snapshot:
+                            avanzado = True
+                        else:
+                            print("[DEBUG PAGINACION] dsContratosprevious no cambió la tabla (posible primera hoja).")
+                    except Exception as pre:
+                        print(f"[DEBUG PAGINACION] Error al pulsar dsContratosprevious: {pre}")
+                if not avanzado:
+                    break
+
+            print(f"[DEBUG CONTRATO] Resultado contrato_activo: {contrato_activo}")
+
+            if not contrato_activo:
+                for sesion in nuevas_sesiones:
+                    cruces_encontrados.append({
+                        "fecha": sesion["fecha"],
+                        "horario": f"{sesion['hora_inicio']} - {sesion['hora_fin']} (Sin contrato 'En Ejecución' en Sofia Plus)"
+                    })
+            else:
+                try:
+                    f_ini = datetime.strptime(contrato_activo["fecha_inicio"], "%d/%m/%Y").date()
+                    f_fin = datetime.strptime(contrato_activo["fecha_fin"], "%d/%m/%Y").date()
+
+                    for sesion in nuevas_sesiones:
+                        f_ses = datetime.strptime(sesion["fecha"], "%Y-%m-%d").date()
+                        if not (f_ini <= f_ses <= f_fin):
+                            cruces_encontrados.append({
+                                "fecha": sesion["fecha"],
+                                "horario": (
+                                    f"{sesion['hora_inicio']} - {sesion['hora_fin']} "
+                                    f"(Fuera del contrato {contrato_activo['contrato']}: "
+                                    f"{contrato_activo['fecha_inicio']} al {contrato_activo['fecha_fin']})"
+                                )
+                            })
+                except ValueError as ve:
+                    print(f"Error parseando fechas del contrato: {ve}")
+
+            # 10. Sin cerrar Chromium, ir a "Consultar Disponibilidad de Instructor" y pegar la cédula
+            page.evaluate("""() => {
+                const linkById = document.getElementById('7642110pcion');
+                if (linkById) {
+                    linkById.click();
+                    return;
+                }
+                const links = document.querySelectorAll('a[href*="consultarDisponibilidadInstructor.faces"]');
+                if (links.length > 0) {
+                    links[links.length - 1].click();
+                }
+            }""")
+
+            page.wait_for_load_state('networkidle')
+            page.wait_for_timeout(1500)
+
+            frame_disponibilidad = page.frame_locator('iframe[name="contenido"], iframe[src*="consultardisponibilidad"]')
+            selector_doc_disp = 'input[id$="inputidentificacion"]'
+            frame_disponibilidad.locator(selector_doc_disp).first.wait_for(state="visible", timeout=10000)
+            frame_disponibilidad.locator(selector_doc_disp).first.fill(cedula_instructor)
 
             browser.close()
             return cruces_encontrados
@@ -420,7 +560,7 @@ def guardar_cronograma(formacion_id):
         detalle_cruces = ", ".join([f"Fecha: {c['fecha']} ({c['horario']})" for c in cruces])
         return f"""
             <script>
-                alert('¡Cruce de horario detectado en Sofia Plus! El instructor ya tiene ocupado en:\n{detalle_cruces}');
+                alert('¡Cruce de horario detectado en Sofia Plus! El instructor ya tiene ocupado en:\\n{detalle_cruces}');
                 window.location.href = '/board';
             </script>
         """
