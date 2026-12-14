@@ -86,6 +86,26 @@
                                         <button type="submit" id="btn-guardar-{{ f.id }}" class="text-xs bg-[#39A900] text-white px-3 py-1.5 rounded hover:bg-green-700 transition font-semibold opacity-50 cursor-not-allowed" disabled>Guardar Cronograma</button>
                                         <a href="/actualizar_estado/{{ f.id }}/en_ejecucion" class="text-xs bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 transition">Iniciar &rarr;</a>
                                     </div>
+
+                                    <!-- Sección Empresa -->
+                                    <div class="border-t pt-3 mt-3 space-y-2">
+                                        <div class="flex justify-between items-center">
+                                            <h5 class="text-xs font-bold text-gray-700 uppercase tracking-wide">Empresa</h5>
+                                            <button type="button" class="btn-abrir-modal-empresa text-[11px] bg-indigo-600 text-white px-2.5 py-1 rounded hover:bg-indigo-700 transition font-medium">
+                                                🏢 Gestionar Empresa
+                                            </button>
+                                        </div>
+                                        <input type="hidden" name="empresa_nombre" id="empresa-valor-{{ f.id }}" value="{{ f.empresa or '' }}">
+                                        <input type="hidden" name="empresa_nit" id="empresa-nit-valor-{{ f.id }}" value="{{ f.empresa_nit or '' }}">
+                                        <div id="empresa-resumen-{{ f.id }}" class="text-xs text-gray-600 bg-white border rounded px-2.5 py-1.5">
+                                            {% if f.empresa %}
+                                                <span class="font-semibold text-gray-800">{{ f.empresa }}</span>
+                                                {% if f.empresa_nit %} <span class="text-gray-400">({{ f.empresa_nit }})</span>{% endif %}
+                                            {% else %}
+                                                <span class="italic text-gray-400">Sin empresa asignada</span>
+                                            {% endif %}
+                                        </div>
+                                    </div>
                                 </form>
                             </div>
                         </div>
@@ -109,6 +129,9 @@
                             <p class="text-sm text-gray-600">Ficha: <span class="font-semibold">{{ f.ficha }}</span></p>
                             <p class="text-sm text-gray-600">Duración: {{ f.duracion }}</p>
                             <p class="text-sm text-gray-600">Jornada: {{ f.jornada }}</p>
+                            {% if f.empresa %}
+                                <p class="text-sm text-gray-600">Empresa: <span class="font-semibold">{{ f.empresa }}</span>{% if f.empresa_nit %} ({{ f.empresa_nit }}){% endif %}</p>
+                            {% endif %}
                             
                             {% if f.sesiones %}
                             <div class="text-xs bg-white p-2 rounded border space-y-1">
@@ -144,6 +167,9 @@
                             <p class="text-sm text-gray-600">Ficha: <span class="font-semibold">{{ f.ficha }}</span></p>
                             <p class="text-sm text-gray-600">Duración: {{ f.duracion }}</p>
                             <p class="text-sm text-gray-600">Jornada: {{ f.jornada }}</p>
+                            {% if f.empresa %}
+                                <p class="text-sm text-gray-600">Empresa: <span class="font-semibold">{{ f.empresa }}</span>{% if f.empresa_nit %} ({{ f.empresa_nit }}){% endif %}</p>
+                            {% endif %}
                             <div class="flex justify-start pt-2">
                                 <a href="/actualizar_estado/{{ f.id }}/en_ejecucion" class="text-xs bg-gray-300 text-gray-700 px-2 py-1 rounded hover:bg-gray-400 transition">&larr; Reabrir</a>
                             </div>
@@ -217,6 +243,49 @@
             <div class="flex justify-end gap-2 pt-3 border-t">
                 <button type="button" id="btn-cancelar-modal" class="px-4 py-2 text-xs bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300">Cancelar</button>
                 <button type="button" id="btn-aplicar-modal" class="px-4 py-2 text-xs bg-[#39A900] text-white rounded-lg font-semibold hover:bg-green-700">Aplicar al Cronograma</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- VENTANA EMERGENTE (MODAL) PARA CONSULTAR O REGISTRAR EMPRESA -->
+    <div id="modal-empresa" class="fixed inset-0 bg-black bg-opacity-50 hidden flex justify-center items-center z-50 p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <h3 class="font-bold text-lg text-gray-800">Seleccionar o Registrar Empresa</h3>
+                <button type="button" id="btn-cerrar-modal-empresa" class="text-gray-500 hover:text-gray-700 font-bold text-xl">&times;</button>
+            </div>
+
+            <div class="space-y-3">
+                <div class="flex justify-between items-center">
+                    <label for="select-empresa-sofia" class="block text-xs font-semibold text-gray-700">
+                        Empresas registradas en SOFIA Plus
+                    </label>
+                    <button type="button" id="btn-consultar-empresas-sofia" class="text-[11px] bg-green-600 text-white px-2.5 py-1 rounded hover:bg-green-700 transition font-medium">
+                        ↻ Consultar en SOFIA
+                    </button>
+                </div>
+
+                <select id="select-empresa-sofia" class="w-full text-xs border rounded-lg p-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#39A900]">
+                    <option value="">-- Selecciona una empresa del listado --</option>
+                </select>
+                <p id="estado-consulta-empresa" class="text-[11px] text-gray-500"></p>
+
+                <div class="border-t pt-3 space-y-2">
+                    <p class="text-xs font-semibold text-gray-700">¿No está en el listado? Registra una nueva:</p>
+                    <div>
+                        <label for="input-nueva-empresa-nit" class="block text-[11px] text-gray-600 mb-1">NIT / Identificación (opcional)</label>
+                        <input type="text" id="input-nueva-empresa-nit" placeholder="Ej: 900123456-7" class="w-full text-xs border rounded-lg p-2">
+                    </div>
+                    <div>
+                        <label for="input-nueva-empresa-nombre" class="block text-[11px] text-gray-600 mb-1">Nombre o Razón Social</label>
+                        <input type="text" id="input-nueva-empresa-nombre" placeholder="Ej: Confecciones del Cauca S.A.S." class="w-full text-xs border rounded-lg p-2">
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-3 border-t">
+                <button type="button" id="btn-cancelar-modal-empresa" class="px-4 py-2 text-xs bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300">Cancelar</button>
+                <button type="button" id="btn-aplicar-modal-empresa" class="px-4 py-2 text-xs bg-[#39A900] text-white rounded-lg font-semibold hover:bg-green-700">Guardar Empresa</button>
             </div>
         </div>
     </div>
@@ -491,6 +560,108 @@
 
                 actualizarTotales(formacionActualId);
                 modal.classList.add('hidden');
+            });
+
+            // --- Lógica del Modal de Empresa ---
+            let formacionEmpresaId = null;
+            const modalEmpresa = document.getElementById('modal-empresa');
+            const selectEmpresa = document.getElementById('select-empresa-sofia');
+            const inputNit = document.getElementById('input-nueva-empresa-nit');
+            const inputNombre = document.getElementById('input-nueva-empresa-nombre');
+            const estadoEmpresa = document.getElementById('estado-consulta-empresa');
+
+            function poblarSelectEmpresas(lista) {
+                selectEmpresa.innerHTML = '<option value="">-- Selecciona una empresa del listado --</option>';
+                (lista || []).forEach(emp => {
+                    const nombre = typeof emp === 'string' ? emp : (emp.nombre || emp.razon_social || '');
+                    const nit = typeof emp === 'object' && emp ? (emp.nit || '') : '';
+                    if (!nombre) return;
+                    const opt = document.createElement('option');
+                    opt.value = nombre;
+                    opt.dataset.nit = nit;
+                    opt.textContent = nit ? `${nombre} (${nit})` : nombre;
+                    selectEmpresa.appendChild(opt);
+                });
+            }
+
+            document.querySelectorAll('.btn-abrir-modal-empresa').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const card = btn.closest('[data-formacion-id]');
+                    formacionEmpresaId = card ? card.getAttribute('data-formacion-id') : null;
+                    inputNit.value = '';
+                    inputNombre.value = '';
+                    estadoEmpresa.textContent = '';
+                    modalEmpresa.classList.remove('hidden');
+                });
+            });
+
+            function cerrarModalEmpresa() {
+                modalEmpresa.classList.add('hidden');
+            }
+
+            document.getElementById('btn-cerrar-modal-empresa').addEventListener('click', cerrarModalEmpresa);
+            document.getElementById('btn-cancelar-modal-empresa').addEventListener('click', cerrarModalEmpresa);
+
+            document.getElementById('btn-consultar-empresas-sofia').addEventListener('click', async () => {
+                estadoEmpresa.textContent = 'Consultando SOFIA Plus...';
+                try {
+                    const resp = await fetch('/consultar_empresas_sofia', { method: 'POST' });
+                    const data = await resp.json();
+                    if (data.ok) {
+                        poblarSelectEmpresas(data.empresas);
+                        estadoEmpresa.textContent = data.mensaje || `Se encontraron ${(data.empresas || []).length} empresas.`;
+                    } else {
+                        estadoEmpresa.textContent = data.error || 'No fue posible consultar las empresas.';
+                    }
+                } catch (err) {
+                    estadoEmpresa.textContent = 'Error de conexión al consultar SOFIA Plus.';
+                }
+            });
+
+            document.getElementById('btn-aplicar-modal-empresa').addEventListener('click', async () => {
+                if (!formacionEmpresaId) return;
+
+                let nombreFinal = inputNombre.value.trim();
+                let nitFinal = inputNit.value.trim();
+
+                if (!nombreFinal && selectEmpresa.value) {
+                    nombreFinal = selectEmpresa.value;
+                    const optSeleccionada = selectEmpresa.options[selectEmpresa.selectedIndex];
+                    nitFinal = optSeleccionada ? (optSeleccionada.dataset.nit || '') : '';
+                }
+
+                if (!nombreFinal) {
+                    alert('Selecciona una empresa del listado o escribe el nombre de una nueva.');
+                    return;
+                }
+
+                try {
+                    const resp = await fetch(`/guardar_empresa/${formacionEmpresaId}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            empresa_nombre: nombreFinal,
+                            empresa_nit: nitFinal
+                        })
+                    });
+                    const data = await resp.json();
+                    if (!data.ok) {
+                        alert(data.error || 'No se pudo guardar la empresa.');
+                        return;
+                    }
+
+                    document.getElementById(`empresa-valor-${formacionEmpresaId}`).value = nombreFinal;
+                    document.getElementById(`empresa-nit-valor-${formacionEmpresaId}`).value = nitFinal;
+
+                    const resumen = document.getElementById(`empresa-resumen-${formacionEmpresaId}`);
+                    resumen.innerHTML = nitFinal
+                        ? `<span class="font-semibold text-gray-800">${nombreFinal}</span> <span class="text-gray-400">(${nitFinal})</span>`
+                        : `<span class="font-semibold text-gray-800">${nombreFinal}</span>`;
+
+                    cerrarModalEmpresa();
+                } catch (err) {
+                    alert('Error de conexión al guardar la empresa.');
+                }
             });
         });
     </script>
