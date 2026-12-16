@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Panel de Coordinación Académica - CTPI SENA</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+
+    <!-- Barra Superior Exclusiva Coordinador -->
+    <header class="bg-[#00324D] text-white shadow-md py-4 px-8 flex flex-wrap justify-between items-center gap-4">
+        <div>
+            <span class="text-xs uppercase tracking-wider bg-[#39A900] text-white px-2.5 py-0.5 rounded-full font-bold">Rol: Coordinación Académica</span>
+            <h1 class="text-xl font-bold mt-1">CTPI SENA | Panel del Coordinador: <span class="font-normal">{{ nombres }}</span></h1>
+        </div>
+        <a href="/logout" class="bg-white text-[#00324D] px-4 py-2 rounded-lg font-semibold hover:bg-gray-100 transition">Cerrar Sesión</a>
+    </header>
+
+    <div class="max-w-7xl mx-auto p-6 space-y-8">
+
+        <!-- Tarjetas de Resumen -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-white rounded-2xl shadow-sm p-5 border-l-4 border-[#39A900]">
+                <p class="text-xs font-semibold text-gray-500 uppercase">Programas Especiales Habilitados</p>
+                <p class="text-2xl font-bold text-gray-800 mt-1">
+                    {{ programas_especiales | selectattr('habilitado', 'equalto', 1) | list | length }}
+                    <span class="text-sm font-normal text-gray-400">/ {{ programas_especiales | length }}</span>
+                </p>
+            </div>
+            <div class="bg-white rounded-2xl shadow-sm p-5 border-l-4 border-yellow-500">
+                <p class="text-xs font-semibold text-gray-500 uppercase">Formaciones Programadas</p>
+                <p class="text-2xl font-bold text-gray-800 mt-1">
+                    {{ formaciones | selectattr('estado', 'equalto', 'programada') | list | length }}
+                </p>
+            </div>
+            <div class="bg-white rounded-2xl shadow-sm p-5 border-l-4 border-blue-500">
+                <p class="text-xs font-semibold text-gray-500 uppercase">Formaciones En Ejecución</p>
+                <p class="text-2xl font-bold text-gray-800 mt-1">
+                    {{ formaciones | selectattr('estado', 'equalto', 'en_ejecucion') | list | length }}
+                </p>
+            </div>
+            <div class="bg-white rounded-2xl shadow-sm p-5 border-l-4 border-indigo-500">
+                <p class="text-xs font-semibold text-gray-500 uppercase">Instructores Registrados</p>
+                <p class="text-2xl font-bold text-gray-800 mt-1">{{ instructores | length }}</p>
+            </div>
+        </div>
+
+        <!-- Bloque 1: Configuración de Parámetros y Programas Especiales Autorizados -->
+        <div class="bg-white rounded-2xl shadow-md p-6 space-y-6">
+            <div class="flex flex-wrap justify-between items-start gap-4 border-b pb-4">
+                <div>
+                    <h2 class="text-xl font-bold text-gray-800">Parámetros de Formación y Programas Especiales</h2>
+                    <p class="text-sm text-gray-600 mt-1">
+                        Selecciona qué programas especiales tendrán habilitados los instructores al caracterizar nuevas formaciones.
+                    </p>
+                </div>
+                <div class="flex gap-2">
+                    <button type="button" id="btn-marcar-todos" class="text-xs bg-green-100 text-green-800 px-3 py-1.5 rounded-lg font-semibold hover:bg-green-200 transition">
+                        ✓ Marcar Todos
+                    </button>
+                    <button type="button" id="btn-solo-ninguno" class="text-xs bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg font-semibold hover:bg-gray-300 transition">
+                        Solo NINGUNO
+                    </button>
+                </div>
+            </div>
+
+            <form action="/coordinador/guardar_parametros" method="POST" class="space-y-6">
+                <!-- Parámetros Generales de Coordinación -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 bg-gray-50 p-4 rounded-xl border">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Nombre de Coordinación / Jefe Inmediato</label>
+                        <input type="text" name="coordinacion_asignada" value="{{ coordinacion_asignada or nombres }}"
+                               class="w-full text-sm border rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#39A900]"
+                               placeholder="Ej: ANA JACKELINE DIAZ MUÑOZ">
+                        <p class="text-[11px] text-gray-500 mt-1">Debe coincidir con el campo <em>Jefe Inmediato</em> en SOFIA Plus.</p>
+                    </div>
+
+                    <div class="flex items-start gap-3 pt-2">
+                        <input type="checkbox" id="chk-permitir-especial" name="permitir_programa_especial" value="1"
+                               {% if permitir_programa_especial %}checked{% endif %}
+                               class="mt-1 h-4 w-4 text-[#39A900] rounded border-gray-300">
+                        <label for="chk-permitir-especial" class="text-sm text-gray-700">
+                            <span class="font-bold block">Habilitar selección de Programas Especiales</span>
+                            <span class="text-xs text-gray-500">Si se desmarca, los instructores solo verán la opción <strong>NINGUNO</strong>.</span>
+                        </label>
+                    </div>
+
+                    <div class="flex items-start gap-3 pt-2">
+                        <input type="checkbox" id="chk-exigir-empresa" name="exigir_empresa_obligatoria" value="1"
+                               {% if exigir_empresa_obligatoria %}checked{% endif %}
+                               class="mt-1 h-4 w-4 text-[#39A900] rounded border-gray-300">
+                        <label for="chk-exigir-empresa" class="text-sm text-gray-700">
+                            <span class="font-bold block">Exigir Empresa antes de Iniciar</span>
+                            <span class="text-xs text-gray-500">Impide pasar una formación a <em>En Ejecución</em> sin empresa asignada.</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Buscador rápido del catálogo -->
+                <div class="flex flex-wrap justify-between items-center gap-3">
+                    <div class="w-full md:w-96">
+                        <input type="text" id="filtro-programas" placeholder="Filtrar programa especial por nombre..."
+                               class="w-full text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#39A900]">
+                    </div>
+                    <span class="text-xs text-gray-500">
+                        Activos actualmente: <strong id="contador-activos" class="text-green-700">0</strong> de {{ programas_especiales | length }}
+                    </span>
+                </div>
+
+                <!-- Cuadrícula de Checkboxes de los Programas Especiales -->
+                <div id="grid-programas-especiales" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-96 overflow-y-auto p-3 border rounded-xl bg-gray-50">
+                    {% for prog in programas_especiales %}
+                        <label data-nombre="{{ prog.nombre | lower }}"
+                               class="item-programa flex items-start gap-2.5 p-2.5 rounded-lg border bg-white hover:border-[#39A900] cursor-pointer transition">
+                            <input type="checkbox"
+                                   name="programas_habilitados[]"
+                                   value="{{ prog.id }}"
+                                   data-prog-nombre="{{ prog.nombre }}"
+                                   class="chk-programa mt-0.5 h-4 w-4 text-[#39A900] rounded border-gray-300"
+                                   {% if prog.habilitado == 1 %}checked{% endif %}>
+                            <span class="text-xs font-medium text-gray-800 leading-snug">{{ prog.nombre }}</span>
+                        </label>
+                    {% endfor %}
+                </div>
+
+                <div class="flex justify-end pt-2">
+                    <button type="submit" class="bg-[#39A900] text-white px-6 py-2.5 rounded-lg font-semibold hover:bg-green-700 transition shadow-sm">
+                        Guardar Parámetros y Programas Autorizados
+                    </button>
+                </div>
+            </form>
+
+            <!-- Formulario rápido para añadir un nuevo programa especial al catálogo -->
+            <form action="/coordinador/agregar_programa_especial" method="POST" class="border-t pt-4 flex flex-wrap items-end gap-3">
+                <div class="flex-1 min-w-[260px]">
+                    <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Agregar Nuevo Programa Especial al Catálogo</label>
+                    <input type="text" name="nuevo_programa_especial" placeholder="Ej: CAMPESENA - NUEVA LÍNEA" required
+                           class="w-full text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#39A900]">
+                </div>
+                <button type="submit" class="bg-[#00324D] text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-slate-800 transition">
+                    + Añadir y Habilitar
+                </button>
+            </form>
+        </div>
+
+        <!-- Bloque 2: Bandeja de Formaciones Asociadas a la Coordinación -->
+        <div class="bg-white rounded-2xl shadow-md p-6 space-y-4">
+            <div class="flex justify-between items-center border-b pb-3">
+                <div>
+                    <h2 class="text-xl font-bold text-gray-800">Formaciones y Solicitudes de Instructores</h2>
+                    <p class="text-xs text-gray-500">Visualización de caracterizaciones registradas por los instructores de tu coordinación.</p>
+                </div>
+                <span class="text-xs bg-blue-100 text-blue-800 px-3 py-1 rounded-full font-semibold">
+                    Total: {{ formaciones | length }}
+                </span>
+            </div>
+
+            {% if formaciones %}
+                <div class="overflow-x-auto">
+                    <table class="min-w-full text-xs text-left border-collapse">
+                        <thead>
+                            <tr class="bg-gray-100 text-gray-700 uppercase border-b">
+                                <th class="py-3 px-3">Instructor</th>
+                                <th class="py-3 px-3">Programa / Código</th>
+                                <th class="py-3 px-3">Programa Especial</th>
+                                <th class="py-3 px-3">Empresa</th>
+                                <th class="py-3 px-3">Duración / Sesiones</th>
+                                <th class="py-3 px-3">Estado</th>
+                                <th class="py-3 px-3 text-right">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y">
+                            {% for f in formaciones %}
+                                <tr class="hover:bg-gray-50">
+                                    <td class="py-3 px-3">
+                                        <div class="font-bold text-gray-800">{{ f.instructor_nombre or 'Sin asignar' }}</div>
+                                        <div class="text-[11px] text-gray-500">{{ f.instructor_documento or '' }}</div>
+                                    </td>
+                                    <td class="py-3 px-3">
+                                        <div class="font-semibold text-gray-800">{{ f.programa }}</div>
+                                        <div class="text-[11px] text-green-700">Cód: {{ f.codigo_programa }} | Ver: {{ f.version }} | Jorn: {{ f.jornada }}</div>
+                                    </td>
+                                    <td class="py-3 px-3">
+                                        <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold {% if f.programa_especial and f.programa_especial != 'NINGUNO' %}bg-purple-100 text-purple-800{% else %}bg-gray-100 text-gray-600{% endif %}">
+                                            {{ f.programa_especial or 'NINGUNO' }}
+                                        </span>
+                                    </td>
+                                    <td class="py-3 px-3 text-gray-700">
+                                        {{ f.empresa or 'Sin empresa' }}
+                                        {% if f.empresa_nit %}<span class="text-gray-400">({{ f.empresa_nit }})</span>{% endif %}
+                                    </td>
+                                    <td class="py-3 px-3">
+                                        <div class="font-semibold text-gray-800">{{ f.duracion }}</div>
+                                        <div class="text-[11px] text-gray-500">{{ f.sesiones | length }} sesiones programadas</div>
+                                    </td>
+                                    <td class="py-3 px-3">
+                                        {% if f.estado == 'programada' %}
+                                            <span class="bg-yellow-100 text-yellow-800 px-2 py-0.5 rounded-full font-semibold">Programada</span>
+                                        {% elif f.estado == 'en_ejecucion' %}
+                                            <span class="bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-semibold">En Ejecución</span>
+                                        {% else %}
+                                            <span class="bg-green-100 text-green-800 px-2 py-0.5 rounded-full font-semibold">Finalizada</span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="py-3 px-3 text-right space-x-1">
+                                        {% if f.estado == 'programada' %}
+                                            <a href="/actualizar_estado/{{ f.id }}/en_ejecucion" class="inline-block bg-blue-600 text-white px-2.5 py-1 rounded hover:bg-blue-700">Aprobar / Iniciar</a>
+                                        {% elif f.estado == 'en_ejecucion' %}
+                                            <a href="/actualizar_estado/{{ f.id }}/finalizada" class="inline-block bg-green-600 text-white px-2.5 py-1 rounded hover:bg-green-700">Finalizar</a>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <div class="text-center py-8 text-sm text-gray-500 bg-gray-50 rounded-xl border">
+                    Aún no hay formaciones registradas bajo tu coordinación.
+                </div>
+            {% endif %}
+        </div>
+
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const checkboxes = Array.from(document.querySelectorAll('.chk-programa'));
+            const contadorActivos = document.getElementById('contador-activos');
+            const filtroInput = document.getElementById('filtro-programas');
+            const items = Array.from(document.querySelectorAll('.item-programa'));
+
+            function actualizarContador() {
+                const activos = checkboxes.filter(c => c.checked).length;
+                contadorActivos.textContent = activos;
+            }
+
+            checkboxes.forEach(chk => chk.addEventListener('change', actualizarContador));
+            actualizarContador();
+
+            document.getElementById('btn-marcar-todos').addEventListener('click', () => {
+                checkboxes.forEach(c => c.checked = true);
+                actualizarContador();
+            });
+
+            document.getElementById('btn-solo-ninguno').addEventListener('click', () => {
+                checkboxes.forEach(c => {
+                    c.checked = (c.dataset.progNombre === 'NINGUNO');
+                });
+                actualizarContador();
+            });
+
+            filtroInput.addEventListener('input', () => {
+                const q = filtroInput.value.trim().toLowerCase();
+                items.forEach(item => {
+                    const nombre = item.dataset.nombre || '';
+                    item.style.display = nombre.includes(q) ? '' : 'none';
+                });
+            });
+        });
+    </script>
+</body>
+</html>

@@ -13,6 +13,49 @@ app.secret_key = 'clave_secreta_sena_ctpi'
 SOFIA_USUARIO = os.getenv("SOFIA_USUARIO", "34567979")
 SOFIA_PASSWORD = os.getenv("SOFIA_PASSWORD", "12345678910111Aj$")
 
+PROGRAMAS_ESPECIALES_BASE = [
+    "NINGUNO",
+    "AULA MOVIL- TECNOACADEMIA",
+    "ALIANZAS ESTRATEGICAS",
+    "ALTA GERENCIA",
+    "AMBIENTES VIRTUALES DE APRENDIZAJE",
+    "ATENCION A INSTITUCIONES",
+    "AULA MÓVIL",
+    "AULAS ABIERTAS",
+    "CAMPESENA",
+    "CAMPESENA- AULA MÓVIL",
+    "AMPESENA FEDEGAN",
+    "CAMPESENA RADIAL",
+    "CAMPESENA- TECNOACADÉMIA",
+    "CAMPESENA-TECNOACADÉMIA_AULA MÓVIL",
+    "CAPACIDAD GESTION DE EXPORTACIONES",
+    "CATEDRA VIRTUAL DE PENSAMIENTO EMPRESARIAL",
+    "CATEDRA VIRUTAL DE PRODUCTIVIDAD COMPETITIVIDAD Y GERENCIA",
+    "CIUDADANIA DIGITAL",
+    "FEC - FORMACIÓN ESPECIAL CAMPESINA - CONSTRUCCIÓN",
+    "FEC - FORMACIÓN ESPECIAL CAMPESINA - PLACA HUELLA",
+    "FEC - FORMACIÓN ESPECIAL CAMPESINA - TRANSFORMACIÓN",
+    "FEP - FORMACIÓN ESPECIAL POPULAR",
+    "FORMACIÓN ESPECIAL MIPYMES-PND",
+    "FORMACIÓN ESTRATEGIA DUAL",
+    "FULL POPULAR",
+    "FULL POPULAR- AULA MÓVIL",
+    "IMPACTANDO JOVENES",
+    "INTEGRACIÓN CON LA EDUCACIÓN MEDIA ACADÉMICA",
+    "INTEGRACIÓN CON LA EDUCACIÓN MEDIA GRADO 9",
+    "INTEGRACIÓN CON LA EDUCACIÓN MEDIA TÉCNICA",
+    "JÓVENES EN PAZ",
+    "LEOS-LABORATORIOS EXPERIMENTALES DE ORGANIZACION SOCIOEMPRESARIAL",
+    "POLITICA ANTICICLICA",
+    "POSCONFLICTO",
+    "PROGRAMA DE BILINGUISMO",
+    "PROGRAMA DE EMPRENDIMIENTO",
+    "SENATEC",
+    "TecnoAcademia - SENNOVA",
+    "TV WEB",
+    "100 MIL OPORTUNIDADES PARA LOS JÓVENES",
+]
+
 
 def obtener_conexion():
     conexion = sqlite3.connect("sgfc_database.db")
@@ -47,6 +90,7 @@ def inicializar_db():
             jornada TEXT,
             empresa TEXT,
             empresa_nit TEXT,
+            programa_especial TEXT DEFAULT 'NINGUNO',
             estado TEXT DEFAULT 'programada',
             FOREIGN KEY (usuario_id) REFERENCES usuarios (id)
         )
@@ -62,13 +106,37 @@ def inicializar_db():
         )
     """)
 
-    # Migración segura si la tabla formaciones ya existía sin columnas de empresa
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS programas_especiales (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nombre TEXT UNIQUE NOT NULL,
+            habilitado INTEGER DEFAULT 0,
+            actualizado_por INTEGER,
+            actualizado_en TEXT
+        )
+    """)
+
+    # Precargar el catálogo de programas especiales (NINGUNO habilitado por defecto)
+    for idx, nombre_prog in enumerate(PROGRAMAS_ESPECIALES_BASE):
+        habilitado_inicial = 1 if nombre_prog == "NINGUNO" else 0
+        cursor.execute("""
+            INSERT OR IGNORE INTO programas_especiales (nombre, habilitado)
+            VALUES (?, ?)
+        """, (nombre_prog, habilitado_inicial))
+
+    # Migración segura en formaciones
     cursor.execute("PRAGMA table_info(formaciones)")
     columnas_existentes = {fila["name"] for fila in cursor.fetchall()}
     if "empresa" not in columnas_existentes:
         cursor.execute("ALTER TABLE formaciones ADD COLUMN empresa TEXT")
     if "empresa_nit" not in columnas_existentes:
         cursor.execute("ALTER TABLE formaciones ADD COLUMN empresa_nit TEXT")
+    if "coordinacion" not in columnas_existentes:
+        cursor.execute("ALTER TABLE formaciones ADD COLUMN coordinacion TEXT DEFAULT ''")
+    if "jefe_inmediato" not in columnas_existentes:
+        cursor.execute("ALTER TABLE formaciones ADD COLUMN jefe_inmediato TEXT DEFAULT ''")
+    if "programa_especial" not in columnas_existentes:
+        cursor.execute("ALTER TABLE formaciones ADD COLUMN programa_especial TEXT DEFAULT 'NINGUNO'")
 
     # Migración segura para roles y coordinación/jefe inmediato en usuarios
     cursor.execute("PRAGMA table_info(usuarios)")
@@ -80,14 +148,6 @@ def inicializar_db():
     if "coordinacion_asignada" not in cols_usuarios:
         cursor.execute("ALTER TABLE usuarios ADD COLUMN coordinacion_asignada TEXT DEFAULT ''")
 
-    # Migración segura para coordinación / jefe inmediato en formaciones (solicitudes)
-    cursor.execute("PRAGMA table_info(formaciones)")
-    cols_formaciones = {fila["name"] for fila in cursor.fetchall()}
-    if "coordinacion" not in cols_formaciones:
-        cursor.execute("ALTER TABLE formaciones ADD COLUMN coordinacion TEXT DEFAULT ''")
-    if "jefe_inmediato" not in cols_formaciones:
-        cursor.execute("ALTER TABLE formaciones ADD COLUMN jefe_inmediato TEXT DEFAULT ''")
-
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS parametros_sistema (
             clave TEXT PRIMARY KEY,
@@ -98,7 +158,11 @@ def inicializar_db():
     """)
     cursor.execute("""
         INSERT OR IGNORE INTO parametros_sistema (clave, valor)
-        VALUES ('permitir_programa_especial', '0')
+        VALUES ('permitir_programa_especial', '1')
+    """)
+    cursor.execute("""
+        INSERT OR IGNORE INTO parametros_sistema (clave, valor)
+        VALUES ('exigir_empresa_obligatoria', '0')
     """)
 
     cursor.execute("""
@@ -119,55 +183,130 @@ def inicializar_db():
 inicializar_db()
 
 
+def obtener_parametros_sistema(cursor):
+    cursor.execute("SELECT clave, valor FROM parametros_sistema")
+    return {fila["clave"]: fila["valor"] for fila in cursor.fetchall()}
+
+
+def obtener_programas_especiales(cursor, solo_habilitados=False):
+    if solo_habilitados:
+        cursor.execute("""
+            SELECT id, nombre, habilitado, actualizado_en
+            FROM programas_especiales
+            WHERE habilitado = 1
+            ORDER BY CASE WHEN nombre = 'NINGUNO' THEN 0 ELSE 1 END, nombre ASC
+        """)
+    else:
+        cursor.execute("""
+            SELECT id, nombre, habilitado, actualizado_en
+            FROM programas_especiales
+            ORDER BY CASE WHEN nombre = 'NINGUNO' THEN 0 ELSE 1 END, id ASC
+        """)
+    return [dict(f) for f in cursor.fetchall()]
+
+
+def _resolver_contexto_con_selector(page, selectores, timeout_ms=10000):
+    """Busca el primer contexto (page, content_frame de iframes o frame hijo) donde exista el selector."""
+    import time
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+    candidatos = [page]
+
+    for idx in range(page.locator("iframe").count()):
+        try:
+            candidatos.append(page.frame_locator("iframe").nth(idx))
+        except Exception:
+            pass
+
+    for fr in page.frames:
+        if fr != page.main_frame and fr not in candidatos:
+            candidatos.append(fr)
+
+    while time.monotonic() < deadline:
+        for ctx in candidatos:
+            try:
+                loc = ctx.locator(selectores)
+                if loc.count() > 0:
+                    return ctx, loc.first
+            except Exception:
+                continue
+        page.wait_for_timeout(250)
+
+    return None, None
+
+
 def iniciar_sesion_sofiaplus(page, rol_label):
     print(f"[SOFIA LOGIN] Enviando usuario='{SOFIA_USUARIO}' y clave='{SOFIA_PASSWORD}' (longitud: {len(SOFIA_PASSWORD)})")
     page.goto("http://senasofiaplus.edu.co/sofia-public/", wait_until="domcontentloaded")
-    frame = page.frame_locator("iframe")
 
-    input_usuario = frame.locator('input[name="ingreso"]')
-    input_pass = frame.locator('input[name="josso_password"]')
+    _, input_usuario = _resolver_contexto_con_selector(page, 'input[name="ingreso"]', timeout_ms=15000)
+    _, input_pass = _resolver_contexto_con_selector(page, 'input[name="josso_password"]', timeout_ms=15000)
+    if not input_usuario or not input_pass:
+        raise RuntimeError("No se encontraron los campos de usuario o contraseña en SOFIA Plus.")
+
     input_usuario.wait_for(state="visible", timeout=15000)
-
     input_usuario.fill(SOFIA_USUARIO)
     input_pass.fill(SOFIA_PASSWORD)
-    frame.locator('button:has-text("INGRESAR"), input[value="Ingresar"]').click()
 
-    page.wait_for_load_state('networkidle')
+    _, btn_ingresar = _resolver_contexto_con_selector(page, 'button:has-text("INGRESAR"), input[value="Ingresar"]', timeout_ms=10000)
+    if not btn_ingresar:
+        raise RuntimeError("No se encontró el botón INGRESAR en SOFIA Plus.")
+    btn_ingresar.click()
 
-    # Intentar seleccionar rol en page o dentro del iframe si aplica
     try:
-        selector_rol = page.locator('#seleccionRol\\:roles')
-        selector_rol.wait_for(state="visible", timeout=15000)
-        selector_rol.select_option(label=rol_label)
-        page.evaluate("document.querySelector('#seleccionRol\\\\:roles').dispatchEvent(new Event('change', { bubbles: true }))")
+        page.wait_for_load_state('networkidle', timeout=15000)
     except Exception:
-        selector_rol_frame = frame.locator('select[id$=":roles"]')
-        selector_rol_frame.wait_for(state="visible", timeout=15000)
-        selector_rol_frame.select_option(label=rol_label)
+        pass
+    page.wait_for_timeout(1500)
 
-    page.wait_for_load_state('networkidle')
+    # Seleccionar rol evitando que page.locator("iframe") colisione con múltiples iframes
+    ctx_rol, selector_rol = _resolver_contexto_con_selector(
+        page,
+        '#seleccionRol\\:roles, select[id$=":roles"]',
+        timeout_ms=15000
+    )
+    if not selector_rol:
+        raise RuntimeError("No se encontró el selector de roles tras iniciar sesión en SOFIA Plus.")
+
+    selector_rol.wait_for(state="visible", timeout=15000)
+    selector_rol.select_option(label=rol_label)
+    try:
+        ctx_rol.evaluate("""() => {
+            const sel = document.getElementById('seleccionRol:roles')
+                || Array.from(document.querySelectorAll('select')).find(s => (s.id || '').endsWith(':roles'));
+            if (sel) {
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }""")
+    except Exception:
+        pass
+
+    try:
+        page.wait_for_load_state('networkidle', timeout=15000)
+    except Exception:
+        pass
+    page.wait_for_timeout(1500)
 
 
 def cambiar_a_promocion_y_planeacion(page):
     """Cambia al rol 'Promoción y Rel. Corp.' (value='19') y navega hasta 'Registrar Solicitudes de Empresas'."""
     print("[SOFIA EMPRESAS] Cambiando al rol 'Promoción y Rel. Corp.'...")
-    selector_rol = 'select#seleccionRol\\:roles, select[name="seleccionRol:roles"]'
-    try:
-        rol_loc = page.locator(selector_rol).first
+    selector_rol = 'select#seleccionRol\\:roles, select[name="seleccionRol:roles"], select[id$=":roles"]'
+    ctx_rol, rol_loc = _resolver_contexto_con_selector(page, selector_rol, timeout_ms=10000)
+    if rol_loc:
         rol_loc.wait_for(state="visible", timeout=10000)
         rol_loc.select_option(value="19")
-        page.evaluate("""() => {
-            const sel = document.getElementById('seleccionRol:roles') || document.querySelector('select[name="seleccionRol:roles"]');
-            if (sel) {
-                sel.value = '19';
-                sel.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-        }""")
-    except Exception:
-        frame_rol = page.frame_locator('iframe[name="contenido"], iframe').first
-        rol_loc = frame_rol.locator(selector_rol).first
-        rol_loc.wait_for(state="visible", timeout=10000)
-        rol_loc.select_option(value="19")
+        try:
+            ctx_rol.evaluate("""() => {
+                const sel = document.getElementById('seleccionRol:roles')
+                    || document.querySelector('select[name="seleccionRol:roles"]')
+                    || Array.from(document.querySelectorAll('select')).find(s => (s.id || '').endsWith(':roles'));
+                if (sel) {
+                    sel.value = '19';
+                    sel.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            }""")
+        except Exception:
+            pass
 
     page.wait_for_load_state('networkidle')
     page.wait_for_timeout(1500)
@@ -225,7 +364,6 @@ def cambiar_a_promocion_y_planeacion(page):
     page.wait_for_timeout(1500)
 
 
-# Función de automatización con Playwright para consultar Sofia Plus
 def consultar_sofiaplus(codigo_programa):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=False)
@@ -239,15 +377,16 @@ def consultar_sofiaplus(codigo_programa):
             page.click('#menu_lateral ul.nav-second-level a:has(span)')
             page.click('#menu_lateral a:has-text("Administracion de programas")')
 
+            frame_contenido = page.locator('iframe[name="contenido"], iframe#contenido, iframe[src*="disenocurricular"]').first.content_frame
+
             selector_tipo = '[id$="selTipoPrograma"]'
             try:
                 page.wait_for_selector(selector_tipo, timeout=5000)
                 page.select_option(selector_tipo, value="C")
                 page.evaluate(f"document.querySelector('{selector_tipo}').dispatchEvent(new Event('change', {{ bubbles: true }}))")
             except Exception:
-                frame_contenido = page.frame_locator('iframe[name="contenido"], iframe[src*="disenocurricular"]')
-                frame_contenido.locator(selector_tipo).wait_for(timeout=10000)
-                frame_contenido.locator(selector_tipo).select_option("C")
+                frame_contenido.locator(selector_tipo).first.wait_for(timeout=10000)
+                frame_contenido.locator(selector_tipo).first.select_option("C")
 
             page.wait_for_load_state('networkidle')
 
@@ -257,8 +396,8 @@ def consultar_sofiaplus(codigo_programa):
                 page.select_option(selector_estado, value="3")
                 page.evaluate(f"document.querySelector('{selector_estado}').dispatchEvent(new Event('change', {{ bubbles: true }}))")
             except Exception:
-                frame_contenido.locator(selector_estado).wait_for(timeout=10000)
-                frame_contenido.locator(selector_estado).select_option("3")
+                frame_contenido.locator(selector_estado).first.wait_for(timeout=10000)
+                frame_contenido.locator(selector_estado).first.select_option("3")
 
             page.wait_for_load_state('networkidle')
 
@@ -268,8 +407,8 @@ def consultar_sofiaplus(codigo_programa):
                 page.select_option(selector_nivel, value="8")
                 page.evaluate(f"document.querySelector('{selector_nivel}').dispatchEvent(new Event('change', {{ bubbles: true }}))")
             except Exception:
-                frame_contenido.locator(selector_nivel).wait_for(timeout=10000)
-                frame_contenido.locator(selector_nivel).select_option("8")
+                frame_contenido.locator(selector_nivel).first.wait_for(timeout=10000)
+                frame_contenido.locator(selector_nivel).first.select_option("8")
 
             page.wait_for_load_state('networkidle')
 
@@ -278,37 +417,37 @@ def consultar_sofiaplus(codigo_programa):
                 page.wait_for_selector(selector_codigo, timeout=5000)
                 page.fill(selector_codigo, codigo_programa)
             except Exception:
-                frame_contenido.locator(selector_codigo).wait_for(timeout=10000)
-                frame_contenido.locator(selector_codigo).fill(codigo_programa)
+                frame_contenido.locator(selector_codigo).first.wait_for(timeout=10000)
+                frame_contenido.locator(selector_codigo).first.fill(codigo_programa)
 
             selector_boton = '[id$="formAdmin:cmdlnkBuscar"]'
             try:
                 page.wait_for_selector(selector_boton, timeout=5000)
                 page.click(selector_boton)
             except Exception:
-                frame_contenido.locator(selector_boton).wait_for(timeout=10000)
-                frame_contenido.locator(selector_boton).click()
+                frame_contenido.locator(selector_boton).first.wait_for(timeout=10000)
+                frame_contenido.locator(selector_boton).first.click()
 
             selector_detalle = '[id$="formTabla:dtProgramas:0:clConsultar"]'
             try:
                 page.wait_for_selector(selector_detalle, timeout=5000)
                 page.click(selector_detalle)
             except Exception:
-                frame_contenido.locator(selector_detalle).wait_for(timeout=10000)
-                frame_contenido.locator(selector_detalle).click()
+                frame_contenido.locator(selector_detalle).first.wait_for(timeout=10000)
+                frame_contenido.locator(selector_detalle).first.click()
 
             page.wait_for_load_state('networkidle')
 
             try:
                 page.wait_for_selector('[id$="denominacion"]', timeout=10000)
-                nombre_val = page.locator('[id$="denominacion"]').inner_text()
-                version_val = page.locator('[id$="version"]').inner_text()
-                duracion_val = page.locator('[id$="duracionMaximaC"]').inner_text() + " Horas"
+                nombre_val = page.locator('[id$="denominacion"]').first.inner_text()
+                version_val = page.locator('[id$="version"]').first.inner_text()
+                duracion_val = page.locator('[id$="duracionMaximaC"]').first.inner_text() + " Horas"
             except Exception:
-                frame_detalle = page.frame_locator('iframe[name="contenido"]')
-                nombre_val = frame_detalle.locator('[id$="denominacion"]').inner_text()
-                version_val = frame_detalle.locator('[id$="version"]').inner_text()
-                duracion_val = frame_detalle.locator('[id$="duracionMaximaC"]').inner_text() + " Horas"
+                frame_detalle = page.locator('iframe[name="contenido"], iframe#contenido').first.content_frame
+                nombre_val = frame_detalle.locator('[id$="denominacion"]').first.inner_text()
+                version_val = frame_detalle.locator('[id$="version"]').first.inner_text()
+                duracion_val = frame_detalle.locator('[id$="duracionMaximaC"]').first.inner_text() + " Horas"
 
             info = {
                 "nombre": nombre_val.strip(),
@@ -325,8 +464,6 @@ def consultar_sofiaplus(codigo_programa):
             return None
 
 
-
-
 def resolver_coordinacion_y_jefe(cursor, usuario_id, jefe_extraido=""):
     """Obtiene o asocia el jefe inmediato / coordinación del instructor para que sus solicitudes vayan a ese coordinador."""
     cursor.execute(
@@ -340,7 +477,6 @@ def resolver_coordinacion_y_jefe(cursor, usuario_id, jefe_extraido=""):
     jefe_final = (jefe_extraido or "").strip() or jefe_actual
     coord_final = coord_actual or jefe_final
 
-    # Si ya existe un usuario coordinador cuyo nombre coincide con el jefe inmediato, usar su coordinación/nombre canónico
     coordinador_usuario_id = None
     if jefe_final:
         cursor.execute(
@@ -368,7 +504,6 @@ def resolver_coordinacion_y_jefe(cursor, usuario_id, jefe_extraido=""):
     }
 
 
-# Función de Playwright para verificar cruces de horarios y vigencia de contrato en Sofia Plus
 def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=False)
@@ -391,15 +526,12 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
 
             iniciar_sesion_sofiaplus(page, "Gestión Desarrollo Curricular")
 
-            # 1. Nivel 1: Menú principal "Gestión de Ambientes"
             page.locator('#menu_lateral a:has-text("Gestión de Ambientes")').last.click()
             page.wait_for_timeout(500)
 
-            # 2. Nivel 2: Submenú "Gestion Ambientes"
             page.locator('#menu_lateral a:has-text("Gestion Ambientes")').last.click(force=True)
             page.wait_for_timeout(500)
 
-            # 3. Nivel 3: Clic exacto en "Instructores" mediante JavaScript
             page.evaluate("""() => {
                 const links = document.querySelectorAll('#menu_lateral ul.nav-third-level li > a');
                 for (let link of links) {
@@ -411,7 +543,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
             }""")
             page.wait_for_timeout(500)
 
-            # 4. Nivel 4: Clic en la opción final por su URL característica
             page.evaluate("""() => {
                 const links = document.querySelectorAll('a[href*="actualizarVigenciaDedicacionInstructores.faces"]');
                 if (links.length > 0) {
@@ -421,20 +552,18 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
 
             page.wait_for_load_state('networkidle')
 
-            frame_contenido = page.frame_locator('iframe[name="contenido"], iframe[src*="disenocurricular"], iframe[src*="gesambiente"]')
+            frame_contenido = page.locator('iframe[name="contenido"], iframe#contenido, iframe[src*="disenocurricular"], iframe[src*="gesambiente"]').first.content_frame
 
-            # 5. Hacer clic en el botón de búsqueda del instructor usando el selector seguro
             selector_pop = 'a[id$="popFuncionario"]'
             try:
                 page.wait_for_selector(selector_pop, timeout=5000)
                 page.click(selector_pop)
             except Exception:
-                frame_contenido.locator(selector_pop).wait_for(timeout=10000)
-                frame_contenido.locator(selector_pop).click(force=True)
+                frame_contenido.locator(selector_pop).first.wait_for(timeout=10000)
+                frame_contenido.locator(selector_pop).first.click(force=True)
 
             page.wait_for_timeout(1500)
 
-            # 6. Buscar el iframe anidado del modal y rellenar la cédula
             selector_doc = 'input[id$="inputIdentificacion"]'
             selector_btn_buscar = 'input[id$="btnSearch"], input[id$="btnsearch"], input[value="Consultar"]'
 
@@ -448,17 +577,16 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
                     continue
 
             if frame_modal_encontrado:
-                frame_modal_encontrado.locator(selector_doc).fill(cedula_instructor)
+                frame_modal_encontrado.locator(selector_doc).first.fill(cedula_instructor)
                 frame_modal_encontrado.locator(selector_btn_buscar).first.click(force=True)
             else:
-                frame_modal = frame_contenido.frame_locator('iframe[id*="funcDialog"], iframe[name*="funcDialog"], iframe')
-                frame_modal.locator(selector_doc).wait_for(timeout=10000)
-                frame_modal.locator(selector_doc).fill(cedula_instructor)
+                frame_modal = frame_contenido.locator('iframe[id*="funcDialog"], iframe[name*="funcDialog"], iframe').first.content_frame
+                frame_modal.locator(selector_doc).first.wait_for(timeout=10000)
+                frame_modal.locator(selector_doc).first.fill(cedula_instructor)
                 frame_modal.locator(selector_btn_buscar).first.click(force=True)
 
             page.wait_for_timeout(2000)
 
-            # 7. Hacer clic en el botón de selección del instructor en la tabla resultante
             selector_seleccionar = 'a[id$=":cmdlnkShow"], img[id$=":imgSelec"]'
             try:
                 if frame_modal_encontrado:
@@ -470,7 +598,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
 
             page.wait_for_timeout(2000)
 
-            # 7b. Extraer 'Jefe Inmediato*' en la pantalla 'Datos del Instructor' para asociar la coordinación
             jefe_inmediato_detectado = ""
             try:
                 jefe_inmediato_detectado = (frame_contenido.evaluate("""() => {
@@ -482,7 +609,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
                             return (inp.value || '').trim();
                         }
                     }
-                    // Fallback: buscar etiqueta con texto 'Jefe Inmediato' y leer input/texto cercano
                     const allEls = Array.from(document.querySelectorAll('label, span, td, th'));
                     const lbl = allEls.find(el => (el.textContent || '').trim().toLowerCase().includes('jefe inmediato'));
                     if (lbl) {
@@ -511,7 +637,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
             except Exception as je:
                 print(f"[SOFIA CRONOGRAMA] Aviso al extraer Jefe Inmediato: {je}")
 
-            # 8. Hacer clic en el botón "Gestionar Tiempo"
             selector_gestionar_tiempo = 'input[id$="btoCrearContratoAction"], input[value="Gestionar Tiempo"]'
             try:
                 frame_contenido.locator(selector_gestionar_tiempo).first.wait_for(timeout=10000)
@@ -525,7 +650,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
 
             cruces_encontrados = []
 
-            # 9. Ubicar la tabla de contratos dtContratos, saltar a la última hoja y buscar "En Ejecución"
             target_scope = None
             if frame_contenido.locator('table[id$="dtContratos"]').count() > 0:
                 target_scope = frame_contenido
@@ -544,24 +668,18 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
             tabla_contratos = target_scope.locator('table[id$="dtContratos"]').first
             tabla_contratos.wait_for(timeout=10000)
 
-            saltó_ultima = False
             btn_last = target_scope.locator('a[id$="dsContratoslast"]').first
             if btn_last.count() > 0:
                 try:
-                    prev_last_snap = target_scope.locator('table[id$="dtContratos"] tbody').inner_text()
                     btn_last.scroll_into_view_if_needed()
                     btn_last.click(force=True)
                     page.wait_for_timeout(1200)
-                    curr_last_snap = target_scope.locator('table[id$="dtContratos"] tbody').inner_text()
-                    saltó_ultima = (curr_last_snap != prev_last_snap)
-                    print(f"[DEBUG PAGINACION] Clic en dsContratoslast -> cambió={saltó_ultima}")
                 except Exception as pe:
                     print(f"[DEBUG PAGINACION] Error al pulsar dsContratoslast: {pe}")
 
             def buscar_contrato_en_ejecucion(scope, pagina_num):
                 filas = scope.locator('table[id$="dtContratos"] tbody tr')
                 total_filas = filas.count()
-                print(f"[DEBUG CONTRATO] Revisando página/iteración {pagina_num} ({total_filas} filas)")
                 for idx in range(total_filas):
                     celdas = filas.nth(idx).locator('td')
                     if celdas.count() >= 5:
@@ -570,7 +688,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
                         fecha_fin_str = (celdas.nth(3).text_content() or "").strip()
                         estado_raw = (celdas.nth(4).text_content() or "").strip()
                         estado_norm = re.sub(r'\s+', ' ', estado_raw.lower())
-                        print(f"   Fila {idx}: contrato={num_contrato!r} | ini={fecha_ini_str!r} | fin={fecha_fin_str!r} | estado={estado_raw!r}")
                         if "ejecuci" in estado_norm or "ejecucion" in estado_norm:
                             return {
                                 "contrato": num_contrato,
@@ -597,14 +714,10 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
                         curr_snapshot = target_scope.locator('table[id$="dtContratos"] tbody').inner_text()
                         if curr_snapshot != prev_snapshot:
                             avanzado = True
-                        else:
-                            print("[DEBUG PAGINACION] dsContratosprevious no cambió la tabla (posible primera hoja).")
                     except Exception as pre:
                         print(f"[DEBUG PAGINACION] Error al pulsar dsContratosprevious: {pre}")
                 if not avanzado:
                     break
-
-            print(f"[DEBUG CONTRATO] Resultado contrato_activo: {contrato_activo}")
 
             if not contrato_activo:
                 for sesion in nuevas_sesiones:
@@ -631,7 +744,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
                 except ValueError as ve:
                     print(f"Error parseando fechas del contrato: {ve}")
 
-            # 10. Sin cerrar Chromium, ir a "Consultar Disponibilidad de Instructor" y pegar la cédula
             page.evaluate("""() => {
                 const linkById = document.getElementById('7642110pcion');
                 if (linkById) {
@@ -647,12 +759,11 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
             page.wait_for_load_state('networkidle')
             page.wait_for_timeout(1500)
 
-            frame_disponibilidad = page.frame_locator('iframe#contenido, iframe[name="contenido"], iframe[src*="consultardisponibilidad"]')
+            frame_disponibilidad = page.locator('iframe#contenido, iframe[name="contenido"], iframe[src*="consultardisponibilidad"]').first.content_frame
             selector_doc_disp = 'input#formConsultarDisponibilidad\\:inputIdentificacion, input[id$="inputIdentificacion"]'
             frame_disponibilidad.locator(selector_doc_disp).first.wait_for(state="visible", timeout=10000)
             frame_disponibilidad.locator(selector_doc_disp).first.fill(cedula_instructor)
 
-            # Calcular fecha inicio (más temprana) y fecha fin (más tardía) del cronograma en formato dd/MM/yyyy
             if nuevas_sesiones:
                 fechas_ordenadas = sorted(
                     datetime.strptime(s["fecha"], "%Y-%m-%d").date()
@@ -670,7 +781,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
                 input_fecha_fin.wait_for(state="visible", timeout=10000)
                 input_fecha_fin.fill(fecha_fin_sofia)
 
-            # 11. Pulsar "Consultar Instructor" usando su ID exacto
             btn_consultar_inst = frame_disponibilidad.locator(
                 'input[id$="consultarDisponibilidad"], input[name="formConsultarDisponibilidad:consultarDisponibilidad"]'
             ).first
@@ -679,12 +789,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
             btn_consultar_inst.click(force=True)
             page.wait_for_timeout(2000)
 
-            # Verificar si Sofía Plus devolvió un error de servidor/consulta antes de buscar la tabla
-            panel_msg_text = (frame_disponibilidad.locator('[id$="panelMessages"]').text_content() or "").strip()
-            if "EJBTransactionRolledbackException" in panel_msg_text or "could not execute query" in panel_msg_text or "SystemException" in panel_msg_text:
-                print(f"[DEBUG DISPONIBILIDAD] Error en Sofía Plus al consultar: {panel_msg_text}")
-
-            # 12. Hacer clic en el botón/enlace de detalle de disponibilidad en la tabla de resultados
             btn_detalle = frame_disponibilidad.locator(
                 'a[id$="lstDisponibilidad:0:detalleCL"], a[id$=":detalleCL"]'
             ).first
@@ -693,10 +797,9 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
             btn_detalle.click(force=True)
             page.wait_for_timeout(1500)
 
-            # 13. Leer la vista mensual del horario (id con sufijo _YYYYMMDD) y validar cruces por fecha y hora
-            frame_horario = page.frame_locator(
+            frame_horario = page.locator(
                 'iframe#contenido, iframe[name="contenido"], iframe[src*="consultardisponibilidad"], iframe[src*="horario"]'
-            )
+            ).first.content_frame
             frame_horario.locator('[id^="horarioForm:schedule1_body_"], [id*=":schedule1_body_"]').first.wait_for(
                 state="visible", timeout=10000
             )
@@ -706,15 +809,13 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
                 if len(partes) != 2:
                     return None
                 try:
-                    h = int(partes[0])
-                    m = int(partes[1])
-                    return h * 60 + m
+                    return int(partes[0]) * 60 + int(partes[1])
                 except ValueError:
                     return None
 
             for sesion in nuevas_sesiones:
-                fecha_iso = sesion["fecha"]  # 'YYYY-MM-DD'
-                sufijo_fecha = fecha_iso.replace("-", "")  # 'YYYYMMDD'
+                fecha_iso = sesion["fecha"]
+                sufijo_fecha = fecha_iso.replace("-", "")
                 hi_nueva = parse_minutos(sesion["hora_inicio"])
                 hf_nueva = parse_minutos(sesion["hora_fin"])
 
@@ -723,17 +824,12 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
 
                 dia_locator = frame_horario.locator(f'div[id$="_{sufijo_fecha}"]').first
                 if dia_locator.count() == 0:
-                    print(f"[DEBUG CRUCE] No se encontró bloque del día {fecha_iso} (_{sufijo_fecha}) en el calendario.")
                     continue
 
                 texto_dia = (dia_locator.inner_text() or "").strip()
-                print(f"[DEBUG CRUCE] Día {fecha_iso} -> {texto_dia!r}")
-
-                # Buscar todos los rangos HH:MM - HH:MM presentes en el día
                 rangos_en_dia = re.findall(r'(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})', texto_dia)
 
                 for r_ini, r_fin in rangos_en_dia:
-                    # Ubicar el fragmento de texto asociado a este rango para saber si es "Disponible" o un evento asignado
                     patron_bloque = re.compile(
                         rf'{re.escape(r_ini)}\s*-\s*{re.escape(r_fin)}\s*:?\s*(.*?)(?=(?:\d{{1,2}}:\d{{2}}\s*-\s*\d{{1,2}}:\d{{2}})|$)',
                         re.DOTALL | re.IGNORECASE
@@ -741,7 +837,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
                     match_bloque = patron_bloque.search(texto_dia)
                     detalle_bloque = re.sub(r'\s+', ' ', match_bloque.group(1)).strip() if match_bloque else ""
 
-                    # Si el bloque dice "disponible" (y no menciona ficha/evento), no es cruce
                     if "disponible" in detalle_bloque.lower() and "(" not in detalle_bloque:
                         continue
 
@@ -750,7 +845,6 @@ def verificar_cruce_sofiaplus(nuevas_sesiones, usuario_id):
                     if ini_oc is None or fin_oc is None:
                         continue
 
-                    # Hay cruce si los intervalos [hi_nueva, hf_nueva) y [ini_oc, fin_oc) se solapan
                     if hi_nueva < fin_oc and hf_nueva > ini_oc:
                         cruces_encontrados.append({
                             "fecha": fecha_iso,
@@ -825,8 +919,7 @@ def consultar_empresas_sofiaplus():
             iniciar_sesion_sofiaplus(page, "Promoción y Rel. Corp.")
             cambiar_a_promocion_y_planeacion(page)
 
-            print("[SOFIA EMPRESAS] Seleccionando 'Especial Empresarial' (value='3')...")
-            frame_oferta = page.frame_locator('iframe[name="contenido"], iframe').first
+            frame_oferta = page.locator('iframe[name="contenido"], iframe#contenido, iframe').first.content_frame
             selector_tipo_oferta = 'select#tipoOferta, select[name="tipoOferta"]'
 
             try:
@@ -844,7 +937,6 @@ def consultar_empresas_sofiaplus():
                 pass
             page.wait_for_timeout(2000)
 
-            print("[SOFIA EMPRESAS] Seleccionando 'EMPRESA' (value='1') en Tipo de Solicitud...")
             selector_tipo_solicitud = 'select#tipoSolicitud, select[name="tipoSolicitud"]'
 
             try:
@@ -862,7 +954,6 @@ def consultar_empresas_sofiaplus():
                 pass
             page.wait_for_timeout(2000)
 
-            print("[SOFIA EMPRESAS] Abriendo diálogo de búsqueda de empresas ('form1:empresaOLK')...")
             selector_lupa_empresa = 'a[id$="empresaOLK"], a[name="form1:empresaOLK"]'
 
             try:
@@ -878,7 +969,6 @@ def consultar_empresas_sofiaplus():
 
             page.wait_for_timeout(2000)
 
-            # Ubicar el scope donde está la tabla dtEmpresas (página principal o iframe)
             scope_tabla = None
             if page.locator('table[id$="dtEmpresas"]').count() > 0:
                 scope_tabla = page
@@ -915,7 +1005,7 @@ def consultar_empresas_sofiaplus():
                         let razon = '';
                         let sucursal = '';
                         let funcionario = '';
-                        const textos = tds.map(td => (td.innerText || td.textContent || '').replace(/\\s+/g, ' ').trim());
+                        const textos = tds.map(td => (td.innerText || td.textContent || '').replace(/\s+/g, ' ').trim());
                         const noVacios = textos.filter(t => t.length > 0);
                         if (noVacios.length >= 1) razon = noVacios[0];
                         if (noVacios.length >= 2) sucursal = noVacios[1];
@@ -930,7 +1020,6 @@ def consultar_empresas_sofiaplus():
 
             for num_pag in range(1, 26):
                 filas_pag = leer_pagina_actual(scope_tabla)
-                nuevas_en_pag = 0
                 for item in filas_pag:
                     r_norm = item["razon"].strip()
                     if r_norm and r_norm not in razones_vistas:
@@ -941,9 +1030,6 @@ def consultar_empresas_sofiaplus():
                             "sucursal": item["sucursal"],
                             "funcionario": item["funcionario"]
                         })
-                        nuevas_en_pag += 1
-
-                print(f"[SOFIA EMPRESAS] Página {num_pag}: {len(filas_pag)} filas leídas, {nuevas_en_pag} razones sociales nuevas (total: {len(empresas_extraidas)}).")
 
                 btn_next = scope_tabla.locator('a[id$="dsEmpresasnext"]').first
                 if btn_next.count() == 0 or not btn_next.is_visible():
@@ -962,7 +1048,6 @@ def consultar_empresas_sofiaplus():
                 page.wait_for_timeout(1500)
                 snap_despues = scope_tabla.locator('table[id$="dtEmpresas"] tbody').inner_text()
                 if snap_despues == snap_antes:
-                    print("[SOFIA EMPRESAS] No hubo más cambios al pulsar 'Siguiente'. Fin de paginación.")
                     break
 
             browser.close()
@@ -982,7 +1067,7 @@ def index():
 @app.route('/registrar', methods=['POST'])
 def registrar():
     tipo_doc = request.form.get('tipo_documento')
-    num_doc = request.form.get('numero_documento')
+    num_doc = (request.form.get('numero_documento') or '').strip()
     nombres = request.form.get('nombres_apellidos')
     correo = (request.form.get('correo') or '').strip().lower()
     celular = request.form.get('celular')
@@ -999,23 +1084,47 @@ def registrar():
 
     password_hash = generate_password_hash(password)
 
-    try:
-        conexion = obtener_conexion()
-        cursor = conexion.cursor()
-        cursor.execute("""
-            INSERT INTO usuarios (tipo_documento, numero_documento, nombres_apellidos, correo, celular, tipo_vinculo_laboral, rol, password_hash)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (tipo_doc, num_doc, nombres, correo, celular, vinculo, rol, password_hash))
-        conexion.commit()
+    conexion = obtener_conexion()
+    cursor = conexion.cursor()
+
+    cursor.execute(
+        "SELECT id, correo, numero_documento FROM usuarios WHERE correo = ? OR numero_documento = ?",
+        (correo, num_doc)
+    )
+    existente = cursor.fetchone()
+
+    if existente:
+        # Excepción para pruebas con el mismo correo institucional y documento: actualiza rol y contraseña
+        if existente['correo'] == correo and existente['numero_documento'] == num_doc:
+            cursor.execute("""
+                UPDATE usuarios
+                SET tipo_documento = ?,
+                    nombres_apellidos = ?,
+                    celular = ?,
+                    tipo_vinculo_laboral = ?,
+                    rol = ?,
+                    password_hash = ?
+                WHERE id = ?
+            """, (tipo_doc, nombres, celular, vinculo, rol, password_hash, existente['id']))
+            conexion.commit()
+            conexion.close()
+            return redirect(url_for('index'))
+
         conexion.close()
-        return redirect(url_for('index'))
-    except sqlite3.IntegrityError:
         return "Error: El número de documento o correo ya se encuentran registrados.", 400
+
+    cursor.execute("""
+        INSERT INTO usuarios (tipo_documento, numero_documento, nombres_apellidos, correo, celular, tipo_vinculo_laboral, rol, password_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (tipo_doc, num_doc, nombres, correo, celular, vinculo, rol, password_hash))
+    conexion.commit()
+    conexion.close()
+    return redirect(url_for('index'))
 
 
 @app.route('/login', methods=['POST'])
 def login():
-    correo = request.form.get('correo').strip().lower()
+    correo = (request.form.get('correo') or '').strip().lower()
     password = request.form.get('password')
 
     conexion = obtener_conexion()
@@ -1050,39 +1159,72 @@ def board():
     session['rol'] = rol_actual
     session['coordinacion_asignada'] = coord_actual
 
-    cursor.execute("SELECT valor FROM parametros_sistema WHERE clave = 'permitir_programa_especial'")
-    param_row = cursor.fetchone()
-    permitir_programa_especial = (param_row['valor'] == '1') if param_row else False
+    parametros = obtener_parametros_sistema(cursor)
+    permitir_programa_especial = (parametros.get('permitir_programa_especial', '1') == '1')
+    exigir_empresa_obligatoria = (parametros.get('exigir_empresa_obligatoria', '0') == '1')
 
+    # VISTA EXCLUSIVA DEL COORDINADOR
     if rol_actual == 'coordinador':
         if coord_actual:
             cursor.execute(
-                """SELECT f.*, u.nombres_apellidos AS instructor_nombre
+                """SELECT f.*, u.nombres_apellidos AS instructor_nombre, u.numero_documento AS instructor_documento, u.correo AS instructor_correo
                    FROM formaciones f
                    LEFT JOIN usuarios u ON f.usuario_id = u.id
                    WHERE LOWER(TRIM(COALESCE(f.coordinacion, ''))) = LOWER(TRIM(?))
                       OR LOWER(TRIM(COALESCE(f.jefe_inmediato, ''))) = LOWER(TRIM(?))
+                      OR LOWER(TRIM(COALESCE(u.jefe_inmediato, ''))) = LOWER(TRIM(?))
                       OR f.usuario_id = ?
                    ORDER BY f.id DESC""",
-                (coord_actual, session['nombres'], session['usuario_id'])
+                (coord_actual, session['nombres'], session['nombres'], session['usuario_id'])
             )
         else:
             cursor.execute(
-                """SELECT f.*, u.nombres_apellidos AS instructor_nombre
+                """SELECT f.*, u.nombres_apellidos AS instructor_nombre, u.numero_documento AS instructor_documento, u.correo AS instructor_correo
                    FROM formaciones f
                    LEFT JOIN usuarios u ON f.usuario_id = u.id
                    ORDER BY f.id DESC"""
             )
-    else:
-        cursor.execute(
-            """SELECT f.*, u.nombres_apellidos AS instructor_nombre
-               FROM formaciones f
-               LEFT JOIN usuarios u ON f.usuario_id = u.id
-               WHERE f.usuario_id = ?
-               ORDER BY f.id DESC""",
-            (session['usuario_id'],)
+
+        formaciones_rows = cursor.fetchall()
+        formaciones = []
+        for f in formaciones_rows:
+            f_dict = dict(f)
+            cursor.execute("SELECT * FROM cronograma WHERE formacion_id = ? ORDER BY fecha ASC", (f['id'],))
+            f_dict['sesiones'] = [dict(s) for s in cursor.fetchall()]
+            formaciones.append(f_dict)
+
+        programas_especiales = obtener_programas_especiales(cursor, solo_habilitados=False)
+        cursor.execute("""
+            SELECT id, nombres_apellidos, numero_documento, correo, tipo_vinculo_laboral, jefe_inmediato, coordinacion_asignada
+            FROM usuarios
+            WHERE LOWER(COALESCE(rol, 'instructor')) = 'instructor'
+            ORDER BY nombres_apellidos ASC
+        """)
+        instructores = [dict(i) for i in cursor.fetchall()]
+
+        conexion.close()
+
+        return render_template(
+            'coordinator_board.html',
+            formaciones=formaciones,
+            programas_especiales=programas_especiales,
+            instructores=instructores,
+            nombres=session['nombres'],
+            rol=rol_actual,
+            coordinacion_asignada=coord_actual,
+            permitir_programa_especial=permitir_programa_especial,
+            exigir_empresa_obligatoria=exigir_empresa_obligatoria
         )
 
+    # VISTA DEL INSTRUCTOR
+    cursor.execute(
+        """SELECT f.*, u.nombres_apellidos AS instructor_nombre
+           FROM formaciones f
+           LEFT JOIN usuarios u ON f.usuario_id = u.id
+           WHERE f.usuario_id = ?
+           ORDER BY f.id DESC""",
+        (session['usuario_id'],)
+    )
     formaciones_rows = cursor.fetchall()
 
     formaciones = []
@@ -1092,17 +1234,103 @@ def board():
         f_dict['sesiones'] = cursor.fetchall()
         formaciones.append(f_dict)
 
+    programas_habilitados = obtener_programas_especiales(cursor, solo_habilitados=True)
+    if not permitir_programa_especial:
+        programas_habilitados = [p for p in programas_habilitados if p["nombre"] == "NINGUNO"]
+
     conexion.close()
 
     return render_template(
         'board.html',
         formaciones=formaciones,
+        programas_especiales=programas_habilitados,
         nombres=session['nombres'],
         rol=rol_actual,
         coordinacion_asignada=coord_actual,
         jefe_inmediato=jefe_actual,
-        permitir_programa_especial=permitir_programa_especial
+        permitir_programa_especial=permitir_programa_especial,
+        exigir_empresa_obligatoria=exigir_empresa_obligatoria
     )
+
+
+@app.route('/coordinador/guardar_parametros', methods=['POST'])
+def coordinador_guardar_parametros():
+    if 'usuario_id' not in session:
+        return redirect(url_for('index'))
+
+    if (session.get('rol') or '').strip().lower() != 'coordinador':
+        return "Error: Acceso exclusivo para coordinadores.", 403
+
+    coordinacion_nombre = (request.form.get('coordinacion_asignada') or '').strip()
+    permitir_especial = '1' if request.form.get('permitir_programa_especial') == '1' else '0'
+    exigir_empresa = '1' if request.form.get('exigir_empresa_obligatoria') == '1' else '0'
+    seleccionados_ids = set(request.form.getlist('programas_habilitados[]'))
+    ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    conexion = obtener_conexion()
+    cursor = conexion.cursor()
+
+    if coordinacion_nombre:
+        cursor.execute(
+            "UPDATE usuarios SET coordinacion_asignada = ? WHERE id = ?",
+            (coordinacion_nombre, session['usuario_id'])
+        )
+        session['coordinacion_asignada'] = coordinacion_nombre
+
+    for clave, valor in [
+        ('permitir_programa_especial', permitir_especial),
+        ('exigir_empresa_obligatoria', exigir_empresa),
+    ]:
+        cursor.execute("""
+            INSERT INTO parametros_sistema (clave, valor, actualizado_por, actualizado_en)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(clave) DO UPDATE SET
+                valor = excluded.valor,
+                actualizado_por = excluded.actualizado_por,
+                actualizado_en = excluded.actualizado_en
+        """, (clave, valor, session['usuario_id'], ahora))
+
+    cursor.execute("SELECT id, nombre FROM programas_especiales")
+    todos_programas = cursor.fetchall()
+    for prog in todos_programas:
+        pid_str = str(prog['id'])
+        habilitado_val = 1 if pid_str in seleccionados_ids else 0
+        cursor.execute("""
+            UPDATE programas_especiales
+            SET habilitado = ?, actualizado_por = ?, actualizado_en = ?
+            WHERE id = ?
+        """, (habilitado_val, session['usuario_id'], ahora, prog['id']))
+
+    conexion.commit()
+    conexion.close()
+    return redirect(url_for('board'))
+
+
+@app.route('/coordinador/agregar_programa_especial', methods=['POST'])
+def coordinador_agregar_programa_especial():
+    if 'usuario_id' not in session:
+        return redirect(url_for('index'))
+
+    if (session.get('rol') or '').strip().lower() != 'coordinador':
+        return "Error: Acceso exclusivo para coordinadores.", 403
+
+    nuevo_nombre = (request.form.get('nuevo_programa_especial') or '').strip().upper()
+    if nuevo_nombre:
+        ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conexion = obtener_conexion()
+        cursor = conexion.cursor()
+        cursor.execute("""
+            INSERT INTO programas_especiales (nombre, habilitado, actualizado_por, actualizado_en)
+            VALUES (?, 1, ?, ?)
+            ON CONFLICT(nombre) DO UPDATE SET
+                habilitado = 1,
+                actualizado_por = excluded.actualizado_por,
+                actualizado_en = excluded.actualizado_en
+        """, (nuevo_nombre, session['usuario_id'], ahora))
+        conexion.commit()
+        conexion.close()
+
+    return redirect(url_for('board'))
 
 
 @app.route('/registrar_formacion', methods=['POST'])
@@ -1110,11 +1338,28 @@ def registrar_formacion():
     if 'usuario_id' not in session:
         return redirect(url_for('index'))
 
-    codigo_programa = request.form.get('codigo_programa')
-    if codigo_programa:
-        codigo_programa = codigo_programa.strip()
+    codigo_programa = (request.form.get('codigo_programa') or '').strip()
+    jornada = (request.form.get('jornada') or 'Diurna').strip()
+    programa_especial = (request.form.get('programa_especial') or 'NINGUNO').strip()
 
-    jornada = request.form.get('jornada', 'Diurna')
+    conexion = obtener_conexion()
+    cursor = conexion.cursor()
+
+    # Validar que el programa especial seleccionado esté autorizado por el coordinador
+    cursor.execute("SELECT habilitado FROM programas_especiales WHERE nombre = ?", (programa_especial,))
+    prog_row = cursor.fetchone()
+    if not prog_row or prog_row['habilitado'] != 1:
+        conexion.close()
+        return """
+            <script>
+                alert('El programa especial seleccionado no está habilitado por la coordinación.');
+                window.location.href = '/board';
+            </script>
+        """, 400
+
+    info_coord = resolver_coordinacion_y_jefe(cursor, session['usuario_id'])
+    conexion.commit()
+    conexion.close()
 
     info_programa = consultar_sofiaplus(codigo_programa)
 
@@ -1122,8 +1367,11 @@ def registrar_formacion():
         conexion = obtener_conexion()
         cursor = conexion.cursor()
         cursor.execute("""
-            INSERT INTO formaciones (usuario_id, codigo_programa, programa, version, duracion, ficha, jornada, estado)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'programada')
+            INSERT INTO formaciones (
+                usuario_id, codigo_programa, programa, version, duracion, ficha,
+                jornada, programa_especial, coordinacion, jefe_inmediato, estado
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'programada')
         """, (
             session['usuario_id'],
             codigo_programa,
@@ -1131,7 +1379,10 @@ def registrar_formacion():
             info_programa["version"],
             info_programa["duracion"],
             "Asignada por Sofia",
-            jornada
+            jornada,
+            programa_especial,
+            info_coord["coordinacion"],
+            info_coord["jefe_inmediato"]
         ))
         conexion.commit()
         conexion.close()
@@ -1167,7 +1418,7 @@ def guardar_cronograma(formacion_id):
         detalle_cruces = ", ".join([f"Fecha: {c['fecha']} ({c['horario']})" for c in cruces])
         return f"""
             <script>
-                alert('¡Cruce de horario detectado en Sofia Plus! El instructor ya tiene ocupado en:\n{detalle_cruces}');
+                alert('¡Cruce de horario detectado en Sofia Plus! El instructor ya tiene ocupado en:\\n{detalle_cruces}');
                 window.location.href = '/board';
             </script>
         """
@@ -1278,13 +1529,27 @@ def actualizar_estado(id, estado):
         conexion.close()
         return "Error: Estado no válido.", 400
 
-    cursor.execute("SELECT duracion FROM formaciones WHERE id = ? AND usuario_id = ?", (id, session['usuario_id']))
+    rol_actual = (session.get('rol') or 'instructor').strip().lower()
+    if rol_actual == 'coordinador':
+        cursor.execute("SELECT duracion, empresa FROM formaciones WHERE id = ?", (id,))
+    else:
+        cursor.execute("SELECT duracion, empresa FROM formaciones WHERE id = ? AND usuario_id = ?", (id, session['usuario_id']))
     formacion = cursor.fetchone()
     if not formacion:
         conexion.close()
         return "Error: Formación no encontrada.", 404
 
     if estado == 'en_ejecucion':
+        params = obtener_parametros_sistema(cursor)
+        if params.get('exigir_empresa_obligatoria') == '1' and not (formacion['empresa'] or '').strip():
+            conexion.close()
+            return """
+                <script>
+                    alert('La coordinación exige asociar una empresa antes de iniciar la formación.');
+                    window.location.href = '/board';
+                </script>
+            """, 400
+
         coincidencia_duracion = re.search(r'(\d+(?:[.,]\d+)?)', formacion['duracion'])
         meta_horas = float(coincidencia_duracion.group(1).replace(',', '.')) if coincidencia_duracion else 0
         cursor.execute("SELECT COALESCE(SUM(horas_sesion), 0) AS total FROM cronograma WHERE formacion_id = ?", (id,))
@@ -1293,12 +1558,13 @@ def actualizar_estado(id, estado):
             conexion.close()
             return "Error: Debe completar el cronograma antes de iniciar la formación.", 400
 
-    cursor.execute("UPDATE formaciones SET estado = ? WHERE id = ? AND usuario_id = ?", (estado, id, session['usuario_id']))
+    if rol_actual == 'coordinador':
+        cursor.execute("UPDATE formaciones SET estado = ? WHERE id = ?", (estado, id))
+    else:
+        cursor.execute("UPDATE formaciones SET estado = ? WHERE id = ? AND usuario_id = ?", (estado, id, session['usuario_id']))
     conexion.commit()
     conexion.close()
     return redirect(url_for('board'))
-
-
 
 
 @app.route('/configurar_programa_especial', methods=['POST'])
