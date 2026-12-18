@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Perfil y Firma del Instructor - CTPI SENA</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+
+    <header class="bg-[#39A900] text-white shadow-md py-4 px-8 flex justify-between items-center">
+        <h1 class="text-xl font-bold">CTPI SENA | Perfil del Instructor: <span class="font-normal">{{ usuario.nombres_apellidos }}</span></h1>
+        <div class="flex items-center gap-3">
+            <a href="/board" class="bg-white/15 text-white px-4 py-2 rounded-lg font-semibold hover:bg-white/25 transition">&larr; Volver al Tablero</a>
+            <a href="/logout" class="bg-white text-[#39A900] px-4 py-2 rounded-lg font-semibold hover:bg-gray-100 transition">Cerrar Sesión</a>
+        </div>
+    </header>
+
+    <div class="max-w-4xl mx-auto px-4 py-8 space-y-6">
+        {% if mensaje %}
+        <div class="bg-green-50 border border-green-300 text-green-900 px-4 py-3 rounded-xl text-sm font-medium">
+            {{ mensaje }}
+        </div>
+        {% endif %}
+        {% if error %}
+        <div class="bg-red-50 border border-red-300 text-red-900 px-4 py-3 rounded-xl text-sm font-medium">
+            {{ error }}
+        </div>
+        {% endif %}
+
+        <div class="bg-white rounded-2xl shadow-md p-6 grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div><span class="text-gray-500">Documento:</span> <strong class="text-gray-800">{{ usuario.tipo_documento }} {{ usuario.numero_documento }}</strong></div>
+            <div><span class="text-gray-500">Correo:</span> <strong class="text-gray-800">{{ usuario.correo }}</strong></div>
+            <div><span class="text-gray-500">Vínculo:</span> <strong class="text-gray-800">{{ usuario.tipo_vinculo_laboral or 'No especificado' }}</strong></div>
+            <div><span class="text-gray-500">Última actualización firma:</span> <strong class="text-gray-800">{{ usuario.firma_actualizada_en or 'Sin registrar' }}</strong></div>
+        </div>
+
+        <div class="bg-white rounded-2xl shadow-md p-6 space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b pb-4">
+                <div>
+                    <h2 class="text-lg font-bold text-gray-800">Firma Registrada del Instructor</h2>
+                    <p class="text-xs text-gray-500">Se usará para habilitar y respaldar la firma de formaciones complementarias.</p>
+                </div>
+                <div class="bg-gray-50 border rounded-xl p-3 min-w-[220px] flex items-center justify-center">
+                    {% if firma_url %}
+                        <img src="{{ firma_url }}" alt="Firma actual" class="max-h-20 object-contain">
+                    {% else %}
+                        <span class="text-xs italic text-gray-400">Sin firma cargada</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Opción 1: Subir imagen -->
+            <form action="/perfil/firma" method="POST" enctype="multipart/form-data" class="space-y-3 border-b pb-6">
+                <input type="hidden" name="modo" value="archivo">
+                <h3 class="text-sm font-bold text-gray-800 uppercase tracking-wide">1. Subir imagen de firma (PNG, JPG, WEBP)</h3>
+                <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
+                    <input type="file" name="archivo_firma" accept=".png,.jpg,.jpeg,.webp" required class="text-xs border rounded-lg p-2 bg-gray-50 w-full sm:w-auto">
+                    <button type="submit" class="bg-[#39A900] text-white px-4 py-2 rounded-lg text-xs font-semibold hover:bg-green-700 transition">Guardar Imagen de Firma</button>
+                </div>
+            </form>
+
+            <!-- Opción 2: Dibujar en Canvas -->
+            <form id="form-canvas-perfil" action="/perfil/firma" method="POST" class="space-y-3">
+                <input type="hidden" name="modo" value="canvas">
+                <input type="hidden" name="firma_data_url" id="firma-data-url">
+                <div class="flex justify-between items-center">
+                    <h3 class="text-sm font-bold text-gray-800 uppercase tracking-wide">2. Dibujar firma en recuadro (Canvas)</h3>
+                    <button type="button" id="btn-limpiar-canvas" class="text-xs bg-gray-200 text-gray-700 px-3 py-1 rounded hover:bg-gray-300 font-semibold">Limpiar</button>
+                </div>
+                <canvas id="canvas-firma" width="720" height="200" class="w-full h-44 border-2 border-dashed border-gray-300 rounded-xl bg-gray-50 touch-none cursor-crosshair"></canvas>
+                <div class="flex justify-end">
+                    <button type="submit" class="bg-indigo-600 text-white px-5 py-2 rounded-lg text-xs font-semibold hover:bg-indigo-700 transition">Guardar Firma Dibujada</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas-firma');
+        const ctx = canvas.getContext('2d');
+        let dibujando = false;
+        let tieneTrazo = false;
+
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        function coords(e) {
+            const rect = canvas.getBoundingClientRect();
+            const pt = e.touches ? e.touches[0] : e;
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            return { x: (pt.clientX - rect.left) * scaleX, y: (pt.clientY - rect.top) * scaleY };
+        }
+
+        canvas.addEventListener('pointerdown', (e) => {
+            dibujando = true;
+            tieneTrazo = true;
+            const { x, y } = coords(e);
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+        });
+        canvas.addEventListener('pointermove', (e) => {
+            if (!dibujando) return;
+            const { x, y } = coords(e);
+            ctx.lineTo(x, y);
+            ctx.stroke();
+        });
+        window.addEventListener('pointerup', () => { dibujando = false; });
+
+        document.getElementById('btn-limpiar-canvas').addEventListener('click', () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            tieneTrazo = false;
+        });
+
+        document.getElementById('form-canvas-perfil').addEventListener('submit', (e) => {
+            if (!tieneTrazo) {
+                e.preventDefault();
+                alert('Dibuja tu firma antes de guardar.');
+                return;
+            }
+            document.getElementById('firma-data-url').value = canvas.toDataURL('image/png');
+        });
+    </script>
+</body>
+</html>

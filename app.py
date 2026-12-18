@@ -1,13 +1,21 @@
 from flask import Flask, render_template, request, redirect, url_for, session, jsonify
 import sqlite3
 from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
 from playwright.sync_api import sync_playwright
 from datetime import datetime
+import base64
+import hashlib
+import uuid
 import os
 import re
 
 app = Flask(__name__)
 app.secret_key = 'clave_secreta_sena_ctpi'
+
+CARPETA_FIRMAS = os.path.join(app.root_path, "static", "firmas")
+os.makedirs(CARPETA_FIRMAS, exist_ok=True)
+EXTENSIONES_FIRMA = {"png", "jpg", "jpeg", "webp"}
 
 # Credenciales de acceso a SOFIA Plus (puedes sobrescribirlas con variables de entorno)
 SOFIA_USUARIO = os.getenv("SOFIA_USUARIO", "34567979")
@@ -63,6 +71,21 @@ def obtener_conexion():
     return conexion
 
 
+def _guardar_data_url_firma(data_url, usuario_id):
+    if not data_url or "," not in data_url:
+        return None
+    _, b64 = data_url.split(",", 1)
+    try:
+        raw = base64.b64decode(b64)
+    except Exception:
+        return None
+    nombre = f"firma_u{usuario_id}_{uuid.uuid4().hex[:10]}.png"
+    ruta_abs = os.path.join(CARPETA_FIRMAS, nombre)
+    with open(ruta_abs, "wb") as fh:
+        fh.write(raw)
+    return f"firmas/{nombre}"
+
+
 def inicializar_db():
     conexion = obtener_conexion()
     cursor = conexion.cursor()
@@ -116,8 +139,7 @@ def inicializar_db():
         )
     """)
 
-    # Precargar el catálogo de programas especiales (NINGUNO habilitado por defecto)
-    for idx, nombre_prog in enumerate(PROGRAMAS_ESPECIALES_BASE):
+    for nombre_prog in PROGRAMAS_ESPECIALES_BASE:
         habilitado_inicial = 1 if nombre_prog == "NINGUNO" else 0
         cursor.execute("""
             INSERT OR IGNORE INTO programas_especiales (nombre, habilitado)
@@ -137,8 +159,16 @@ def inicializar_db():
         cursor.execute("ALTER TABLE formaciones ADD COLUMN jefe_inmediato TEXT DEFAULT ''")
     if "programa_especial" not in columnas_existentes:
         cursor.execute("ALTER TABLE formaciones ADD COLUMN programa_especial TEXT DEFAULT 'NINGUNO'")
+    if "firmada" not in columnas_existentes:
+        cursor.execute("ALTER TABLE formaciones ADD COLUMN firmada INTEGER DEFAULT 0")
+    if "firma_snapshot" not in columnas_existentes:
+        cursor.execute("ALTER TABLE formaciones ADD COLUMN firma_snapshot TEXT DEFAULT ''")
+    if "firmada_en" not in columnas_existentes:
+        cursor.execute("ALTER TABLE formaciones ADD COLUMN firmada_en TEXT DEFAULT ''")
+    if "firma_hash" not in columnas_existentes:
+        cursor.execute("ALTER TABLE formaciones ADD COLUMN firma_hash TEXT DEFAULT ''")
 
-    # Migración segura para roles y coordinación/jefe inmediato en usuarios
+    # Migración segura para roles, coordinación y firma en usuarios
     cursor.execute("PRAGMA table_info(usuarios)")
     cols_usuarios = {fila["name"] for fila in cursor.fetchall()}
     if "rol" not in cols_usuarios:
@@ -147,6 +177,10 @@ def inicializar_db():
         cursor.execute("ALTER TABLE usuarios ADD COLUMN jefe_inmediato TEXT DEFAULT ''")
     if "coordinacion_asignada" not in cols_usuarios:
         cursor.execute("ALTER TABLE usuarios ADD COLUMN coordinacion_asignada TEXT DEFAULT ''")
+    if "firma_ruta" not in cols_usuarios:
+        cursor.execute("ALTER TABLE usuarios ADD COLUMN firma_ruta TEXT DEFAULT ''")
+    if "firma_actualizada_en" not in cols_usuarios:
+        cursor.execute("ALTER TABLE usuarios ADD COLUMN firma_actualizada_en TEXT DEFAULT ''")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS parametros_sistema (
@@ -173,6 +207,21 @@ def inicializar_db():
             hora_inicio TEXT,
             hora_fin TEXT,
             horas_sesion REAL,
+            FOREIGN KEY (formacion_id) REFERENCES formaciones (id) ON DELETE CASCADE
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS aspirantes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            formacion_id INTEGER NOT NULL,
+            tipo_documento TEXT DEFAULT 'CC',
+            numero_documento TEXT NOT NULL,
+            nombres_apellidos TEXT NOT NULL,
+            correo TEXT DEFAULT '',
+            telefono TEXT DEFAULT '',
+            estado TEXT DEFAULT 'inscrito',
+            creado_en TEXT,
             FOREIGN KEY (formacion_id) REFERENCES formaciones (id) ON DELETE CASCADE
         )
     """)
@@ -206,7 +255,6 @@ def obtener_programas_especiales(cursor, solo_habilitados=False):
 
 
 def _resolver_contexto_con_selector(page, selectores, timeout_ms=10000):
-    """Busca el primer contexto (page, content_frame de iframes o frame hijo) donde exista el selector."""
     import time
     deadline = time.monotonic() + (timeout_ms / 1000.0)
     candidatos = [page]
@@ -258,7 +306,6 @@ def iniciar_sesion_sofiaplus(page, rol_label):
         pass
     page.wait_for_timeout(1500)
 
-    # Seleccionar rol evitando que page.locator("iframe") colisione con múltiples iframes
     ctx_rol, selector_rol = _resolver_contexto_con_selector(
         page,
         '#seleccionRol\\:roles, select[id$=":roles"]',
@@ -288,7 +335,6 @@ def iniciar_sesion_sofiaplus(page, rol_label):
 
 
 def cambiar_a_promocion_y_planeacion(page):
-    """Cambia al rol 'Promoción y Rel. Corp.' (value='19') y navega hasta 'Registrar Solicitudes de Empresas'."""
     print("[SOFIA EMPRESAS] Cambiando al rol 'Promoción y Rel. Corp.'...")
     selector_rol = 'select#seleccionRol\\:roles, select[name="seleccionRol:roles"], select[id$=":roles"]'
     ctx_rol, rol_loc = _resolver_contexto_con_selector(page, selector_rol, timeout_ms=10000)
@@ -465,7 +511,6 @@ def consultar_sofiaplus(codigo_programa):
 
 
 def resolver_coordinacion_y_jefe(cursor, usuario_id, jefe_extraido=""):
-    """Obtiene o asocia el jefe inmediato / coordinación del instructor para que sus solicitudes vayan a ese coordinador."""
     cursor.execute(
         "SELECT id, nombres_apellidos, rol, jefe_inmediato, coordinacion_asignada FROM usuarios WHERE id = ?",
         (usuario_id,)
@@ -909,7 +954,6 @@ def guardar_empresas_en_cache(empresas):
 
 
 def consultar_empresas_sofiaplus():
-    """Recorre todas las páginas de 'Empresas Asociadas al Funcionario' y extrae las razones sociales."""
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=False)
         context = browser.new_context()
@@ -1005,7 +1049,7 @@ def consultar_empresas_sofiaplus():
                         let razon = '';
                         let sucursal = '';
                         let funcionario = '';
-                        const textos = tds.map(td => (td.innerText || td.textContent || '').replace(/\s+/g, ' ').trim());
+                        const textos = tds.map(td => (td.innerText || td.textContent || '').replace(/\\s+/g, ' ').trim());
                         const noVacios = textos.filter(t => t.length > 0);
                         if (noVacios.length >= 1) razon = noVacios[0];
                         if (noVacios.length >= 2) sucursal = noVacios[1];
@@ -1018,7 +1062,7 @@ def consultar_empresas_sofiaplus():
                 }""")
                 return datos or []
 
-            for num_pag in range(1, 26):
+            for _ in range(1, 26):
                 filas_pag = leer_pagina_actual(scope_tabla)
                 for item in filas_pag:
                     r_norm = item["razon"].strip()
@@ -1094,7 +1138,6 @@ def registrar():
     existente = cursor.fetchone()
 
     if existente:
-        # Excepción para pruebas con el mismo correo institucional y documento: actualiza rol y contraseña
         if existente['correo'] == correo and existente['numero_documento'] == num_doc:
             cursor.execute("""
                 UPDATE usuarios
@@ -1143,6 +1186,198 @@ def login():
         return "Error: Correo o contraseña incorrectos.", 401
 
 
+@app.route('/perfil')
+def perfil_instructor():
+    if 'usuario_id' not in session:
+        return redirect(url_for('index'))
+
+    conexion = obtener_conexion()
+    cursor = conexion.cursor()
+    cursor.execute("SELECT * FROM usuarios WHERE id = ?", (session['usuario_id'],))
+    usuario = cursor.fetchone()
+    conexion.close()
+    if not usuario:
+        return redirect(url_for('logout'))
+
+    firma_ruta = (usuario['firma_ruta'] or '').strip() if 'firma_ruta' in usuario.keys() else ''
+    firma_url = url_for('static', filename=firma_ruta) if firma_ruta else ''
+    return render_template('perfil_instructor.html', usuario=dict(usuario), firma_url=firma_url)
+
+
+@app.route('/perfil/firma', methods=['POST'])
+def guardar_firma_perfil():
+    if 'usuario_id' not in session:
+        return redirect(url_for('index'))
+
+    modo = (request.form.get('modo') or '').strip()
+    ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    rel_path = None
+
+    if modo == 'archivo':
+        archivo = request.files.get('archivo_firma')
+        if not archivo or not archivo.filename:
+            return redirect(url_for('perfil_instructor'))
+        ext = archivo.filename.rsplit('.', 1)[-1].lower() if '.' in archivo.filename else ''
+        if ext not in EXTENSIONES_FIRMA:
+            return "Formato de imagen no permitido.", 400
+        nombre = f"firma_u{session['usuario_id']}_{uuid.uuid4().hex[:10]}.{ext}"
+        archivo.save(os.path.join(CARPETA_FIRMAS, secure_filename(nombre)))
+        rel_path = f"firmas/{nombre}"
+    elif modo == 'canvas':
+        rel_path = _guardar_data_url_firma(request.form.get('firma_data_url'), session['usuario_id'])
+
+    if not rel_path:
+        return redirect(url_for('perfil_instructor'))
+
+    conexion = obtener_conexion()
+    cursor = conexion.cursor()
+    cursor.execute(
+        "UPDATE usuarios SET firma_ruta = ?, firma_actualizada_en = ? WHERE id = ?",
+        (rel_path, ahora, session['usuario_id'])
+    )
+    conexion.commit()
+    conexion.close()
+    return redirect(url_for('perfil_instructor'))
+
+
+@app.route('/firmar_formacion/<int:formacion_id>', methods=['POST'])
+def firmar_formacion(formacion_id):
+    if 'usuario_id' not in session:
+        return jsonify({"ok": False, "error": "Sesión no iniciada."}), 401
+
+    data = request.get_json(silent=True) or {}
+    firma_canvas = (data.get('firma_data_url') or '').strip()
+    ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    conexion = obtener_conexion()
+    cursor = conexion.cursor()
+
+    cursor.execute(
+        "SELECT id, duracion, empresa, firmada FROM formaciones WHERE id = ? AND usuario_id = ?",
+        (formacion_id, session['usuario_id'])
+    )
+    formacion = cursor.fetchone()
+    if not formacion:
+        conexion.close()
+        return jsonify({"ok": False, "error": "Formación no encontrada."}), 404
+
+    if not (formacion['empresa'] or '').strip():
+        conexion.close()
+        return jsonify({"ok": False, "error": "Debes asignar una empresa antes de firmar."}), 400
+
+    match_dur = re.search(r'(\d+(?:[.,]\d+)?)', formacion['duracion'] or '')
+    meta_horas = float(match_dur.group(1).replace(',', '.')) if match_dur else 0.0
+    cursor.execute("SELECT COALESCE(SUM(horas_sesion), 0) AS total FROM cronograma WHERE formacion_id = ?", (formacion_id,))
+    total_horas = float(cursor.fetchone()['total'] or 0.0)
+    if meta_horas <= 0 or abs(total_horas - meta_horas) >= 0.01:
+        conexion.close()
+        return jsonify({"ok": False, "error": "El cronograma debe estar completo para firmar."}), 400
+
+    cursor.execute("SELECT firma_ruta FROM usuarios WHERE id = ?", (session['usuario_id'],))
+    usr = cursor.fetchone()
+    firma_ruta = (usr['firma_ruta'] or '').strip() if usr and usr['firma_ruta'] else ''
+
+    if not firma_ruta:
+        if not firma_canvas:
+            conexion.close()
+            return jsonify({"ok": False, "error": "No tienes firma en tu perfil; dibújala en el recuadro o cárgala en Perfil."}), 400
+        firma_ruta = _guardar_data_url_firma(firma_canvas, session['usuario_id'])
+        if not firma_ruta:
+            conexion.close()
+            return jsonify({"ok": False, "error": "No se pudo procesar la firma dibujada."}), 400
+        cursor.execute(
+            "UPDATE usuarios SET firma_ruta = ?, firma_actualizada_en = ? WHERE id = ?",
+            (firma_ruta, ahora, session['usuario_id'])
+        )
+
+    abs_firma = os.path.join(app.root_path, "static", firma_ruta)
+    firma_hash = ""
+    if os.path.exists(abs_firma):
+        with open(abs_firma, "rb") as fh:
+            firma_hash = hashlib.sha256(fh.read()).hexdigest()[:16]
+
+    cursor.execute(
+        """UPDATE formaciones
+           SET firmada = 1, firma_snapshot = ?, firmada_en = ?, firma_hash = ?
+           WHERE id = ? AND usuario_id = ?""",
+        (firma_ruta, ahora, firma_hash, formacion_id, session['usuario_id'])
+    )
+    conexion.commit()
+    conexion.close()
+
+    return jsonify({
+        "ok": True,
+        "firma_url": url_for('static', filename=firma_ruta),
+        "firmada_en": ahora,
+        "firma_hash": firma_hash
+    })
+
+
+@app.route('/aspirantes/<int:formacion_id>', methods=['POST'])
+def agregar_aspirante(formacion_id):
+    if 'usuario_id' not in session:
+        return jsonify({"ok": False, "error": "Sesión no iniciada."}), 401
+
+    data = request.get_json(silent=True) or {}
+    tipo_doc = (data.get('tipo_documento') or 'CC').strip()
+    num_doc = (data.get('numero_documento') or '').strip()
+    nombres = (data.get('nombres_apellidos') or '').strip()
+    correo = (data.get('correo') or '').strip()
+    telefono = (data.get('telefono') or '').strip()
+    estado = (data.get('estado') or 'inscrito').strip().lower()
+
+    if not num_doc or not nombres:
+        return jsonify({"ok": False, "error": "Documento y nombre completo son obligatorios."}), 400
+
+    conexion = obtener_conexion()
+    cursor = conexion.cursor()
+    cursor.execute("SELECT id, firmada FROM formaciones WHERE id = ? AND usuario_id = ?", (formacion_id, session['usuario_id']))
+    form = cursor.fetchone()
+    if not form or not form['firmada']:
+        conexion.close()
+        return jsonify({"ok": False, "error": "La formación debe estar firmada para registrar aspirantes."}), 400
+
+    ahora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute(
+        """INSERT INTO aspirantes (formacion_id, tipo_documento, numero_documento, nombres_apellidos, correo, telefono, estado, creado_en)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (formacion_id, tipo_doc, num_doc, nombres, correo, telefono, estado, ahora)
+    )
+    nuevo_id = cursor.lastrowid
+    conexion.commit()
+    conexion.close()
+
+    return jsonify({
+        "ok": True,
+        "aspirante": {
+            "id": nuevo_id,
+            "tipo_documento": tipo_doc,
+            "numero_documento": num_doc,
+            "nombres_apellidos": nombres,
+            "correo": correo,
+            "telefono": telefono,
+            "estado": estado
+        }
+    })
+
+
+@app.route('/aspirantes/<int:aspirante_id>/eliminar', methods=['POST'])
+def eliminar_aspirante(aspirante_id):
+    if 'usuario_id' not in session:
+        return jsonify({"ok": False, "error": "Sesión no iniciada."}), 401
+
+    conexion = obtener_conexion()
+    cursor = conexion.cursor()
+    cursor.execute(
+        """DELETE FROM aspirantes
+           WHERE id = ? AND formacion_id IN (SELECT id FROM formaciones WHERE usuario_id = ?)""",
+        (aspirante_id, session['usuario_id'])
+    )
+    conexion.commit()
+    conexion.close()
+    return jsonify({"ok": True})
+
+
 @app.route('/board')
 def board():
     if 'usuario_id' not in session:
@@ -1151,11 +1386,13 @@ def board():
     conexion = obtener_conexion()
     cursor = conexion.cursor()
 
-    cursor.execute("SELECT rol, coordinacion_asignada, jefe_inmediato FROM usuarios WHERE id = ?", (session['usuario_id'],))
+    cursor.execute("SELECT rol, coordinacion_asignada, jefe_inmediato, firma_ruta FROM usuarios WHERE id = ?", (session['usuario_id'],))
     u_row = cursor.fetchone()
     rol_actual = (u_row['rol'] if u_row and u_row['rol'] else session.get('rol') or 'instructor').strip().lower()
     coord_actual = (u_row['coordinacion_asignada'] if u_row and u_row['coordinacion_asignada'] else '').strip()
     jefe_actual = (u_row['jefe_inmediato'] if u_row and u_row['jefe_inmediato'] else '').strip()
+    firma_ruta_usr = (u_row['firma_ruta'] if u_row and 'firma_ruta' in u_row.keys() and u_row['firma_ruta'] else '').strip()
+    firma_url_usr = url_for('static', filename=firma_ruta_usr) if firma_ruta_usr else ''
     session['rol'] = rol_actual
     session['coordinacion_asignada'] = coord_actual
 
@@ -1232,6 +1469,8 @@ def board():
         f_dict = dict(f)
         cursor.execute("SELECT * FROM cronograma WHERE formacion_id = ? ORDER BY fecha ASC", (f['id'],))
         f_dict['sesiones'] = cursor.fetchall()
+        cursor.execute("SELECT * FROM aspirantes WHERE formacion_id = ? ORDER BY id DESC", (f['id'],))
+        f_dict['aspirantes'] = [dict(a) for a in cursor.fetchall()]
         formaciones.append(f_dict)
 
     programas_habilitados = obtener_programas_especiales(cursor, solo_habilitados=True)
@@ -1249,7 +1488,9 @@ def board():
         coordinacion_asignada=coord_actual,
         jefe_inmediato=jefe_actual,
         permitir_programa_especial=permitir_programa_especial,
-        exigir_empresa_obligatoria=exigir_empresa_obligatoria
+        exigir_empresa_obligatoria=exigir_empresa_obligatoria,
+        firma_url_usr=firma_url_usr,
+        tiene_firma=bool(firma_url_usr)
     )
 
 
@@ -1345,7 +1586,6 @@ def registrar_formacion():
     conexion = obtener_conexion()
     cursor = conexion.cursor()
 
-    # Validar que el programa especial seleccionado esté autorizado por el coordinador
     cursor.execute("SELECT habilitado FROM programas_especiales WHERE nombre = ?", (programa_especial,))
     prog_row = cursor.fetchone()
     if not prog_row or prog_row['habilitado'] != 1:
